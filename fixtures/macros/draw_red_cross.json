@@ -1,0 +1,50 @@
+{
+  "name": "draw-red-cross",
+  "commands": [
+    {
+      "type": "draw_pixel",
+      "layer": null,
+      "at": {
+        "x": 8,
+        "y": 7
+      },
+      "color": "#ff0000ff"
+    },
+    {
+      "type": "draw_pixel",
+      "layer": null,
+      "at": {
+        "x": 7,
+        "y": 8
+      },
+      "color": "#ff0000ff"
+    },
+    {
+      "type": "draw_pixel",
+      "layer": null,
+      "at": {
+        "x": 8,
+        "y": 8
+      },
+      "color": "#ff0000ff"
+    },
+    {
+      "type": "draw_pixel",
+      "layer": null,
+      "at": {
+        "x": 9,
+        "y": 8
+      },
+      "color": "#ff0000ff"
+    },
+    {
+      "type": "draw_pixel",
+      "layer": null,
+      "at": {
+        "x": 8,
+        "y": 9
+      },
+      "color": "#ff0000ff"
+    }
+  ]
+}

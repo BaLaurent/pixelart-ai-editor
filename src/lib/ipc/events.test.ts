@@ -1,0 +1,147 @@
+/**
+ * TASK-430 — IPC events.ts tests.
+ *
+ * Mocks `@tauri-apps/api/event` at the module edge.  Captures the listener
+ * callbacks registered by `registerEventListeners()` and fires them manually
+ * to verify that the correct store mutations happen.
+ */
+
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { AuditEntry } from '$lib/panels/governance/types.js';
+
+// ---- hoisted mocks ---------------------------------------------------------
+const mockListen = vi.hoisted(() =>
+  vi.fn((name: string, cb: (e: { payload: unknown }) => void) => {
+    listeners[name] = cb;
+    return Promise.resolve(() => { delete listeners[name]; });
+  }),
+);
+const listeners: Record<string, (event: { payload: unknown }) => unknown> = {};
+
+const mockInvoke = vi.hoisted(() => vi.fn());
+
+vi.mock('@tauri-apps/api/event', () => ({ listen: mockListen }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke }));
+
+// ---- imports after mocks ---------------------------------------------------
+import { registerEventListeners } from './events.js';
+import { doc } from '$lib/store/document.svelte.js';
+import { governance } from '$lib/store/governance.svelte.js';
+import {
+  EVT_DOC_UPDATED,
+  EVT_TIMELINE_UPDATED,
+  EVT_CONSENT_REQUEST,
+  EVT_AUDIT_APPENDED,
+} from '$lib/contract';
+
+// ---------------------------------------------------------------------------
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  mockListen.mockImplementation((name: string, cb: (e: { payload: unknown }) => void) => {
+    listeners[name] = cb;
+    return Promise.resolve(() => { delete listeners[name]; });
+  });
+
+  // Reset doc state
+  doc.info = null;
+  doc.layers = [];
+  doc.frames = [];
+  doc.revision = 0;
+
+  // Reset governance state
+  governance.pendingConsent = null;
+  governance.auditEntries = [];
+
+  // Default invoke stubs
+  mockInvoke.mockImplementation(async (cmd: string) => {
+    if (cmd === 'get_canvas_info') return { id: 'doc1', name: 'Test', width: 16, height: 16, color_mode: 'rgba', active_frame: 0, active_layer: 0, layer_count: 1, frame_count: 1, revision: 42 };
+    if (cmd === 'get_layers') return [{ id: 'layer1', z_order: 0, name: 'Layer 0', opacity: 1, blend_mode: 'normal', visible: true, locked: false, group_id: null }];
+    if (cmd === 'get_frames') return [{ id: 'f0', index: 0, duration_ms: 100 }];
+    if (cmd === 'get_palette') return { id: 'pal1', name: 'Default', indexed: false, colors: [[0, 0, 0, 255]] };
+    if (cmd === 'get_pixels') return new Array(16 * 16 * 4).fill(0);
+    return undefined;
+  });
+
+  // Register listeners fresh for each test
+  for (const k of Object.keys(listeners)) delete listeners[k];
+  await registerEventListeners();
+});
+
+// ---------------------------------------------------------------------------
+describe('EVT_DOC_UPDATED', () => {
+  it('triggers a full refresh (updates doc.revision) when no dirty rect', async () => {
+    await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 42 } });
+    expect(doc.revision).toBe(42);
+  });
+
+  it('populates doc.layers after full refresh', async () => {
+    await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 42 } });
+    expect(doc.layers).toHaveLength(1);
+    expect(doc.layers[0].id).toBe('layer1');
+  });
+
+  it('populates doc.frames after full refresh', async () => {
+    await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 42 } });
+    expect(doc.frames).toHaveLength(1);
+  });
+
+  it('sets doc.revision directly on a dirty-rect payload', async () => {
+    await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 99, dirty: { x: 0, y: 0, w: 1, h: 1 } } });
+    expect(doc.revision).toBe(99);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('EVT_TIMELINE_UPDATED', () => {
+  it('refreshes doc.frames from the backend', async () => {
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'get_frames') return [{ id: 'f0', index: 0, duration_ms: 200 }, { id: 'f1', index: 1, duration_ms: 300 }];
+      return undefined;
+    });
+    await listeners[EVT_TIMELINE_UPDATED]?.({ payload: { revision: 1 } });
+    expect(doc.frames).toHaveLength(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('EVT_CONSENT_REQUEST', () => {
+  it('sets governance.pendingConsent', () => {
+    listeners[EVT_CONSENT_REQUEST]?.({ payload: { client_id: 'c1', client_name: 'TestClient' } });
+    expect(governance.pendingConsent).toEqual({ client_id: 'c1', client_name: 'TestClient' });
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('EVT_AUDIT_APPENDED', () => {
+  it('prepends the new entry to governance.auditEntries', () => {
+    const entry: AuditEntry = {
+      client_id: 'c1', kind: 'tool_call', tool_name: 'draw_pixel',
+      params: { x: 1, y: 2 }, ts: Date.now(), reverted: false,
+    };
+    listeners[EVT_AUDIT_APPENDED]?.({ payload: entry });
+    expect(governance.auditEntries).toHaveLength(1);
+    expect(governance.auditEntries[0].tool_name).toBe('draw_pixel');
+  });
+
+  it('newest entries appear first', () => {
+    const make = (name: string): AuditEntry => ({
+      client_id: 'c1', kind: 'tool_call', tool_name: name,
+      params: {}, ts: Date.now(), reverted: false,
+    });
+    listeners[EVT_AUDIT_APPENDED]?.({ payload: make('first') });
+    listeners[EVT_AUDIT_APPENDED]?.({ payload: make('second') });
+    expect(governance.auditEntries[0].tool_name).toBe('second');
+    expect(governance.auditEntries[1].tool_name).toBe('first');
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('cleanup', () => {
+  it('registerEventListeners returns an unlisten function that removes all listeners', async () => {
+    for (const k of Object.keys(listeners)) delete listeners[k];
+    const unlisten = await registerEventListeners();
+    unlisten();
+    expect(Object.keys(listeners)).toHaveLength(0);
+  });
+});

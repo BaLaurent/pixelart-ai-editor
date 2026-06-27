@@ -1,0 +1,24 @@
+[package]
+name = "drawkov-mcp"
+version = "0.1.0"
+edition = "2021"
+description = "Drawkov MCP server: rmcp ServerHandler, all tools/resources/prompts, Streamable HTTP transport, and garde-fou tower guard."
+
+[dependencies]
+drawkov-model   = { path = "../drawkov-model" }
+drawkov-render  = { path = "../drawkov-render" }
+drawkov-security = { path = "../drawkov-security" }
+drawkov-macros  = { path = "../drawkov-macros" }
+
+rmcp        = { workspace = true }
+axum        = { workspace = true }
+tower       = { workspace = true, features = ["util"] }
+tower-http  = { workspace = true }
+tokio       = { workspace = true }
+schemars    = { workspace = true }
+serde       = { workspace = true }
+serde_json  = { workspace = true }
+parking_lot = { workspace = true }
+base64      = { workspace = true }
+chrono      = { workspace = true }
+uuid        = { workspace = true }

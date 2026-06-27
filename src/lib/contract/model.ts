@@ -1,0 +1,433 @@
+/**
+ * Drawkov TS contract — data model layer.
+ *
+ * This file mirrors `drawkov-model` exactly per the Drawkov cross-boundary
+ * CONTRACT CANON. String-literal union values must match the Rust serde
+ * `rename_all = "snake_case"` wire format (verified in Phase 5).
+ */
+
+// ---------------------------------------------------------------------------
+// Primitive aliases
+// ---------------------------------------------------------------------------
+
+/** Integer pixel coordinate (top-left origin). */
+export interface Coord {
+  x: number;
+  y: number;
+}
+
+/**
+ * Color crossing the IPC boundary as a string.
+ * RGBA mode  → `"#rrggbbaa"` (8 lowercase hex digits, alpha always included).
+ * Indexed mode → decimal index as a bare string, e.g. `"5"`.
+ */
+export type Color = string;
+
+// ---------------------------------------------------------------------------
+// Enums (string-literal unions matching Rust `rename_all = "snake_case"`)
+// ---------------------------------------------------------------------------
+
+/** Document color space. Wire values: `"rgba"` | `"indexed"`. */
+export type ColorMode = 'rgba' | 'indexed';
+
+/**
+ * Layer compositing blend mode.
+ * Wire values mirror Rust snake_case rename.
+ */
+export type BlendMode =
+  | 'normal'
+  | 'multiply'
+  | 'screen'
+  | 'overlay'
+  | 'add'
+  | 'subtract'
+  | 'darken'
+  | 'lighten';
+
+/** Frame-tag playback direction. */
+export type TagDirection = 'forward' | 'reverse' | 'ping_pong';
+
+/** MCP audit event kind. */
+export type AuditKind = 'tool_call' | 'resource_read' | 'consent' | 'panic' | 'denied';
+
+/** MCP consent access mode. */
+export type Mode = 'ro' | 'rw';
+
+// ---------------------------------------------------------------------------
+// Read DTOs (canon §3) — field names are snake_case to match serde output
+// ---------------------------------------------------------------------------
+
+/** Top-level document metadata returned by `get_canvas_info`. */
+export interface DocInfo {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  color_mode: ColorMode;
+  active_frame: number;
+  active_layer: number;
+  layer_count: number;
+  frame_count: number;
+  revision: number;
+}
+
+/** Single layer metadata returned by `get_layers`. */
+export interface LayerInfo {
+  id: string;
+  z_order: number;
+  name: string;
+  opacity: number;
+  blend_mode: BlendMode;
+  visible: boolean;
+  locked: boolean;
+  group_id: string | null;
+}
+
+/** Single frame metadata returned by `get_frames`. */
+export interface FrameInfo {
+  id: string;
+  index: number;
+  duration_ms: number;
+}
+
+/** Frame tag metadata. */
+export interface TagInfo {
+  id: string;
+  name: string;
+  from_frame: number;
+  to_frame: number;
+  direction: TagDirection;
+}
+
+/**
+ * Palette metadata returned by `get_palette`.
+ * `colors` is an array of raw RGBA quads: `[r, g, b, a][]`.
+ */
+export interface PaletteInfo {
+  id: string;
+  name: string;
+  indexed: boolean;
+  colors: [number, number, number, number][];
+}
+
+/** Returned by every write command on success. */
+export interface Receipt {
+  revision: number;
+  affected: number;
+  history_id: string;
+}
+
+// ---------------------------------------------------------------------------
+// Command discriminated union (canon §4)
+//
+// Every variant has a `type` field matching the snake_case CMD_* constant
+// value so that `JSON.stringify(cmd)` produces the exact wire payload.
+// `layer` is an optional layer index (null = active layer).
+// ---------------------------------------------------------------------------
+
+// --- draw / edit ---
+
+export interface CmdNewDocument {
+  type: 'new_document';
+  width: number;
+  height: number;
+  mode: ColorMode;
+  palette?: PaletteInfo | null;
+}
+
+export interface CmdDrawPixel {
+  type: 'draw_pixel';
+  layer?: number | null;
+  at: Coord;
+  color: Color;
+}
+
+export interface CmdSetPixels {
+  type: 'set_pixels';
+  layer?: number | null;
+  pixels: Array<{ at: Coord; color: Color }>;
+}
+
+export interface CmdErase {
+  type: 'erase';
+  layer?: number | null;
+  at: Coord;
+}
+
+export interface CmdClearLayer {
+  type: 'clear_layer';
+  layer: number;
+}
+
+export interface CmdDrawLine {
+  type: 'draw_line';
+  layer?: number | null;
+  from: Coord;
+  to: Coord;
+  color: Color;
+}
+
+export interface CmdDrawRect {
+  type: 'draw_rect';
+  layer?: number | null;
+  from: Coord;
+  to: Coord;
+  color: Color;
+  filled: boolean;
+}
+
+export interface CmdDrawEllipse {
+  type: 'draw_ellipse';
+  layer?: number | null;
+  center: Coord;
+  rx: number;
+  ry: number;
+  color: Color;
+  filled: boolean;
+}
+
+export interface CmdDrawCurve {
+  type: 'draw_curve';
+  layer?: number | null;
+  points: Coord[];
+  color: Color;
+}
+
+export interface CmdFillBucket {
+  type: 'fill_bucket';
+  layer?: number | null;
+  at: Coord;
+  color: Color;
+}
+
+export interface CmdSelectRegion {
+  type: 'select_region';
+  layer?: number | null;
+  from: Coord;
+  to: Coord;
+}
+
+export interface CmdMoveSelection {
+  type: 'move_selection';
+  /** Signed horizontal offset in pixels. */
+  dx: number;
+  /** Signed vertical offset in pixels. */
+  dy: number;
+}
+
+export interface CmdCopy {
+  type: 'copy';
+}
+
+export interface CmdPaste {
+  type: 'paste';
+  at?: Coord | null;
+  layer?: number | null;
+}
+
+export interface CmdDeleteSelection {
+  type: 'delete_selection';
+}
+
+// --- layers ---
+
+export interface CmdNewLayer {
+  type: 'new_layer';
+  name?: string;
+  above?: number | null;
+}
+
+export interface CmdDeleteLayer {
+  type: 'delete_layer';
+  layer: number;
+}
+
+export interface CmdRenameLayer {
+  type: 'rename_layer';
+  layer: number;
+  name: string;
+}
+
+export interface CmdReorderLayer {
+  type: 'reorder_layer';
+  layer: number;
+  z_order: number;
+}
+
+export interface CmdSetActiveLayer {
+  type: 'set_active_layer';
+  layer: number;
+}
+
+export interface CmdSetLayerOpacity {
+  type: 'set_layer_opacity';
+  layer: number;
+  opacity: number;
+}
+
+export interface CmdSetBlendMode {
+  type: 'set_blend_mode';
+  layer: number;
+  blend_mode: BlendMode;
+}
+
+export interface CmdMergeLayer {
+  type: 'merge_layer';
+  layer: number;
+}
+
+export interface CmdSetLayerVisible {
+  type: 'set_layer_visible';
+  layer: number;
+  visible: boolean;
+}
+
+export interface CmdSetLayerLocked {
+  type: 'set_layer_locked';
+  layer: number;
+  locked: boolean;
+}
+
+export interface CmdDuplicateLayer {
+  type: 'duplicate_layer';
+  layer: number;
+}
+
+export interface CmdSetLayerGroup {
+  type: 'set_layer_group';
+  layer: number;
+  /** Target group (folder) layer UUID; `null` removes the layer from any group. */
+  group_id: string | null;
+}
+
+// --- palette ---
+
+export interface CmdSetPalette {
+  type: 'set_palette';
+  palette: PaletteInfo;
+}
+
+export interface CmdSetColorIndex {
+  type: 'set_color_index';
+  index: number;
+  color: Color;
+}
+
+export interface CmdRemapPalette {
+  type: 'remap_palette';
+  /** Mapping from old index to new index, length == palette size. */
+  mapping: number[];
+}
+
+// --- animation ---
+
+export interface CmdAddFrame {
+  type: 'add_frame';
+  after?: number | null;
+}
+
+export interface CmdDeleteFrame {
+  type: 'delete_frame';
+  index: number;
+}
+
+export interface CmdDuplicateFrame {
+  type: 'duplicate_frame';
+  index: number;
+}
+
+export interface CmdSetActiveFrame {
+  type: 'set_active_frame';
+  index: number;
+}
+
+export interface CmdSetFrameDuration {
+  type: 'set_frame_duration';
+  index: number;
+  duration_ms: number;
+}
+
+export interface CmdSetOnionSkin {
+  type: 'set_onion_skin';
+  enabled: boolean;
+  prev_frames: number;
+  next_frames: number;
+}
+
+export interface CmdAddFrameTag {
+  type: 'add_frame_tag';
+  name: string;
+  from_frame: number;
+  to_frame: number;
+  direction: TagDirection;
+}
+
+export interface CmdLinkCel {
+  type: 'link_cel';
+  frame: number;
+  layer: number;
+  linked_frame: number;
+}
+
+export interface CmdReorderFrame {
+  type: 'reorder_frame';
+  index: number;
+  to_index: number;
+}
+
+// --- history ---
+
+export interface CmdUndo {
+  type: 'undo';
+}
+
+export interface CmdRedo {
+  type: 'redo';
+}
+
+// ---------------------------------------------------------------------------
+// Full Command union
+// ---------------------------------------------------------------------------
+
+export type Command =
+  | CmdNewDocument
+  | CmdDrawPixel
+  | CmdSetPixels
+  | CmdErase
+  | CmdClearLayer
+  | CmdDrawLine
+  | CmdDrawRect
+  | CmdDrawEllipse
+  | CmdDrawCurve
+  | CmdFillBucket
+  | CmdSelectRegion
+  | CmdMoveSelection
+  | CmdCopy
+  | CmdPaste
+  | CmdDeleteSelection
+  | CmdNewLayer
+  | CmdDeleteLayer
+  | CmdRenameLayer
+  | CmdReorderLayer
+  | CmdSetActiveLayer
+  | CmdSetLayerOpacity
+  | CmdSetBlendMode
+  | CmdMergeLayer
+  | CmdSetLayerVisible
+  | CmdSetLayerLocked
+  | CmdDuplicateLayer
+  | CmdSetLayerGroup
+  | CmdSetPalette
+  | CmdSetColorIndex
+  | CmdRemapPalette
+  | CmdAddFrame
+  | CmdDeleteFrame
+  | CmdDuplicateFrame
+  | CmdSetActiveFrame
+  | CmdSetFrameDuration
+  | CmdSetOnionSkin
+  | CmdAddFrameTag
+  | CmdLinkCel
+  | CmdReorderFrame
+  | CmdUndo
+  | CmdRedo;

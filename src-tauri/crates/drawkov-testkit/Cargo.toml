@@ -1,0 +1,25 @@
+[package]
+name = "drawkov-testkit"
+version = "0.1.0"
+edition = "2021"
+description = "Test/verification tooling: deterministic scripted MCP client, perf harness with KPI probes, versioned fixtures, CI."
+
+[[bin]]
+name = "gen-fixtures"
+path = "src/bin/gen_fixtures.rs"
+
+[[bin]]
+name = "scripted-client"
+path = "src/bin/scripted_client.rs"
+
+[dependencies]
+drawkov-model  = { path = "../drawkov-model" }
+drawkov-core   = { path = "../drawkov-core" }
+drawkov-render = { path = "../drawkov-render" }
+
+reqwest     = { version = "0.12", features = ["json", "stream"] }
+tokio       = { workspace = true }
+serde       = { workspace = true }
+serde_json  = { workspace = true }
+thiserror   = { workspace = true }
+chrono      = { workspace = true }

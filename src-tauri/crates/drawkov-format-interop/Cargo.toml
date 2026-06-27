@@ -1,0 +1,20 @@
+[package]
+name = "drawkov-format-interop"
+version = "0.1.0"
+edition = "2021"
+description = "OpenRaster (.ora) and Aseprite (.aseprite) interchange formats for Drawkov."
+
+[dependencies]
+drawkov-model  = { path = "../drawkov-model" }
+drawkov-render = { path = "../drawkov-render" }
+
+image      = { workspace = true }
+zip        = { workspace = true }
+quick-xml  = { workspace = true }
+asefile    = { workspace = true }
+thiserror  = { workspace = true }
+uuid       = { workspace = true }
+
+# flate2 is not pinned in workspace (zip pulls it transitively) — add it directly
+# so we can produce valid zlib streams for Aseprite type-2 cels.
+flate2 = "1"

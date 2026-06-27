@@ -1,0 +1,65 @@
+import type { Command, Coord } from '$lib/contract';
+import type { PointerEventData, ToolCtx, ToolHandler } from './types.js';
+import { mapPointerToCoord } from './viewMapping.js';
+import { bresenhamLine } from './bresenham.js';
+import { getBrushPixels } from './brushShape.js';
+
+/**
+ * Pencil tool — freehand drawing.
+ *
+ * Accumulates all stroke pixels during a pointer-down → move* → up sequence.
+ * On pointer up, emits a single set_pixels command (one stroke = one undo step).
+ * Bresenham interpolation fills gaps when the pointer moves faster than events fire.
+ * Duplicate coordinates keep the last-written color.
+ */
+export class PencilTool implements ToolHandler {
+  #active = false;
+  /** Key = "x,y"; stores the final color at each canvas position. */
+  #stroke = new Map<string, { at: Coord; color: string }>();
+  #lastCoord: Coord | null = null;
+
+  onPointerDown(ev: PointerEventData, ctx: ToolCtx): Command[] {
+    const at = mapPointerToCoord(ev.clientX, ev.clientY, ctx.view);
+    if (!at) return [];
+    this.#active = true;
+    this.#stroke.clear();
+    this.#lastCoord = at;
+    this.#paint(at, ctx);
+    return [];
+  }
+
+  onPointerMove(ev: PointerEventData, ctx: ToolCtx): Command[] {
+    if (!this.#active) return [];
+    const at = mapPointerToCoord(ev.clientX, ev.clientY, ctx.view);
+    if (!at) return [];
+    if (this.#lastCoord) {
+      for (const p of bresenhamLine(this.#lastCoord, at)) {
+        this.#paint(p, ctx);
+      }
+    }
+    this.#lastCoord = at;
+    return [];
+  }
+
+  onPointerUp(ev: PointerEventData, ctx: ToolCtx): Command[] {
+    if (!this.#active) return [];
+    this.#active = false;
+    const pixels = [...this.#stroke.values()];
+    this.#stroke.clear();
+    this.#lastCoord = null;
+    if (pixels.length === 0) return [];
+    return [{ type: 'set_pixels', layer: ctx.layer ?? null, pixels }];
+  }
+
+  cancel(): void {
+    this.#active = false;
+    this.#stroke.clear();
+    this.#lastCoord = null;
+  }
+
+  #paint(center: Coord, ctx: ToolCtx): void {
+    for (const p of getBrushPixels(center, ctx.brush, ctx.view.canvasWidth, ctx.view.canvasHeight)) {
+      this.#stroke.set(`${p.x},${p.y}`, { at: p, color: ctx.color });
+    }
+  }
+}

@@ -1,0 +1,263 @@
+# Drawkov CI — TASK-443
+#
+# Matrix: ubuntu-latest / windows-latest / macos-latest
+# Jobs:
+#   rust          — cargo build / test / clippy / fmt --check
+#   frontend      — pnpm install / build / check / test
+#   traceability  — F-/M-/G- coverage check (warn-not-fail when specs.md absent)
+#   scripted-client  — MCP integration (manual dispatch, Phase 5)
+#   perf-runner      — KPI regression gate (manual dispatch, Phase 5)
+
+name: CI
+
+on:
+  push:
+    branches: [main, dev, "feature/**"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      run_integration:
+        description: "Run scripted-client + perf-runner jobs"
+        required: false
+        default: "false"
+
+env:
+  RUST_BACKTRACE: 1
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # ── Rust: build / test / clippy / fmt ────────────────────────────────────────
+  rust:
+    name: "Rust (${{ matrix.os }})"
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable (with clippy + rustfmt)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Rust build cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: rust-${{ matrix.os }}
+
+      # Install system deps required by Tauri (Linux only)
+      - name: Install Tauri system deps (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf libssl-dev
+
+      - name: cargo build --workspace
+        run: cargo build --workspace
+
+      - name: cargo test --workspace
+        run: cargo test --workspace
+
+      - name: cargo clippy --workspace
+        run: cargo clippy --workspace -- -D warnings
+
+      - name: cargo fmt --all --check
+        run: cargo fmt --all -- --check
+
+  # ── Frontend: pnpm install / build / check / test ────────────────────────────
+  frontend:
+    name: "Frontend (${{ matrix.os }})"
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "latest"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "pnpm"
+
+      - name: pnpm install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: pnpm build
+        run: pnpm build
+
+      - name: pnpm check (tsc)
+        run: pnpm check
+
+      - name: pnpm test (vitest)
+        run: pnpm test
+
+  # ── Traceability check ────────────────────────────────────────────────────────
+  traceability:
+    name: "Traceability (F-/M-/G- coverage)"
+    runs-on: ubuntu-latest
+    # Never block on this; it warns when specs.md is absent.
+    continue-on-error: false
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Run traceability check
+        run: python3 scripts/traceability.py --specs specs.md
+
+  # ── Generate fixtures (prerequisite for perf-runner) ─────────────────────────
+  fixtures:
+    name: "Generate fixtures"
+    runs-on: ubuntu-latest
+    needs: [rust]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust build cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Generate fixture files
+        run: cargo run -p drawkov-testkit --bin gen-fixtures -- --out fixtures/
+
+      - name: Upload fixtures artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fixtures
+          path: fixtures/
+          if-no-files-found: error
+
+  # ── MCP scripted-client integration (Phase 5, manual dispatch only) ───────────
+  scripted-client:
+    name: "MCP scripted-client integration"
+    runs-on: ubuntu-latest
+    needs: [rust, frontend, fixtures]
+    # Only runs when explicitly triggered via workflow_dispatch with run_integration=true.
+    if: >
+      github.event_name == 'workflow_dispatch' &&
+      github.event.inputs.run_integration == 'true'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust build cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Tauri system deps (Linux)
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf libssl-dev xvfb
+
+      - name: Download fixtures artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: fixtures
+          path: fixtures/
+
+      - name: Build Drawkov (release)
+        run: cargo build --release -p drawkov-app
+
+      # For Phase-5 headless testing, the app needs a virtual display (Xvfb on Linux).
+      # The app must expose a `--mcp-port` and `--mcp-token` CLI flag (Phase-5 gap to wire).
+      - name: Start Drawkov in background (headless via Xvfb)
+        env:
+          MCP_TOKEN: ${{ secrets.MCP_TEST_TOKEN }}
+        run: |
+          export DISPLAY=:99
+          Xvfb :99 -screen 0 1024x768x24 &
+          sleep 2
+          # NOTE (Phase-5 gap): The app binary needs --mcp-port + --mcp-token CLI args.
+          # Replace the stub below once AppShellWire wires the headless CLI path.
+          # ./target/release/drawkov-app --mcp-port 3000 --mcp-token "$MCP_TOKEN" &
+          echo "[CI] App launch stub — wire AppShell headless mode in Phase 5"
+
+      - name: Wait for MCP server to become reachable
+        env:
+          MCP_TOKEN: ${{ secrets.MCP_TEST_TOKEN }}
+        run: |
+          echo "[CI] Polling MCP endpoint (max 30 s)…"
+          for i in $(seq 1 30); do
+            if curl -sf -o /dev/null \
+                 -H "Authorization: Bearer $MCP_TOKEN" \
+                 -H "Content-Type: application/json" \
+                 -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci-probe","version":"0"}}}' \
+                 http://127.0.0.1:3000/mcp; then
+              echo "[CI] MCP server is up."
+              break
+            fi
+            echo "[CI] attempt $i/30 …"
+            sleep 1
+          done
+
+      - name: Run scripted-client (§10.5 reference scenario)
+        env:
+          MCP_TOKEN: ${{ secrets.MCP_TEST_TOKEN }}
+        run: |
+          cargo run -p drawkov-testkit --bin scripted-client -- \
+            --port 3000 \
+            --token "$MCP_TOKEN"
+
+  # ── Performance KPI gate (Phase 5, manual dispatch only) ─────────────────────
+  perf-runner:
+    name: "Performance KPI gate"
+    runs-on: ubuntu-latest
+    needs: [rust, fixtures]
+    if: >
+      github.event_name == 'workflow_dispatch' &&
+      github.event.inputs.run_integration == 'true'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust build cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Download fixtures artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: fixtures
+          path: fixtures/
+
+      - name: Run perf KPI gate (fast probes, 500 samples each)
+        run: |
+          cargo test -p drawkov-testkit kpi_gate -- --ignored --test-threads=1
+
+      - name: Upload KPI report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kpi-report
+          path: target/kpi-report.json
+          if-no-files-found: warn
+
+      - name: Run sustained throughput probe (60 s, #[ignore])
+        run: |
+          cargo test -p drawkov-testkit throughput -- --ignored --test-threads=1

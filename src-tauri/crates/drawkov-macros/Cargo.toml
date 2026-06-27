@@ -1,0 +1,12 @@
+[package]
+name = "drawkov-macros"
+version = "0.1.0"
+edition = "2021"
+description = "Command recording and deterministic replay for Drawkov."
+
+[dependencies]
+drawkov-model = { path = "../drawkov-model" }
+serde_json = { workspace = true }
+
+uuid = { workspace = true }
+parking_lot = { workspace = true }

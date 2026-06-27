@@ -1,0 +1,10 @@
+[package]
+name = "drawkov-render"
+version = "0.1.0"
+edition = "2021"
+description = "CPU compositor and resource-text generator for Drawkov (MCP resources + exporters)."
+
+[dependencies]
+drawkov-model = { path = "../drawkov-model" }
+image = { workspace = true }
+uuid = { workspace = true }

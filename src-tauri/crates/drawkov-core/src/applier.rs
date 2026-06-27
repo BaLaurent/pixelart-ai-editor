@@ -1,0 +1,538 @@
+//! The single-writer applier thread.
+//!
+//! # Invariant
+//!
+//! **The applier thread is the SOLE WRITER of the live `Document`.**
+//! All other code reads through `DocRead`/`DocSnapshot` or a parking_lot read guard.
+//! The applier holds the only `write()` access path; no other code is permitted to
+//! call `doc.write()` for mutations.
+//!
+//! # History patches
+//!
+//! Every mutating command produces exactly ONE `HistoryEntry` with a `Patch`
+//! that is one of:
+//! - `Patch::Pixel`    — pixel-level changes.
+//! - `Patch::Meta`     — structural changes (layers, frames, palette, selection, …).
+//! - `Patch::Compound` — both a pixel change and a metadata change atomically.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::sync::Arc;
+
+use chrono::Utc;
+use drawkov_model::{
+    Actor, BlendMode, Cel, ColorMode, Command, CoreError, Document, Frame, Layer, Palette,
+    PixelBuffer, Receipt, Revision,
+};
+use parking_lot::RwLock;
+use uuid::Uuid;
+
+use crate::history::{HistoryEntry, HistoryStack, Patch};
+use crate::ops::{anim, layers, palette, pixels, selection, shapes};
+use crate::queue::{Envelope, UpdateNotification};
+use crate::state::EditorState;
+
+// ─── Public entry point ───────────────────────────────────────────────────
+
+pub fn spawn_applier(
+    doc: Arc<RwLock<Document>>,
+    revision: Arc<AtomicU64>,
+    rx: mpsc::Receiver<Envelope>,
+    update_tx: mpsc::Sender<UpdateNotification>,
+    history_limit: usize,
+) -> std::thread::JoinHandle<()> {
+    std::thread::Builder::new()
+        .name("drawkov-applier".into())
+        .spawn(move || run_applier(doc, revision, rx, update_tx, history_limit))
+        .expect("failed to spawn applier thread")
+}
+
+// ─── Main applier loop ────────────────────────────────────────────────────
+
+fn run_applier(
+    doc: Arc<RwLock<Document>>,
+    revision: Arc<AtomicU64>,
+    rx: mpsc::Receiver<Envelope>,
+    update_tx: mpsc::Sender<UpdateNotification>,
+    history_limit: usize,
+) {
+    let mut history = HistoryStack::new(history_limit);
+    let mut editor = EditorState::default();
+
+    for envelope in rx {
+        match envelope {
+            Envelope::Command(env) => {
+                let result = {
+                    let mut guard = doc.write();
+                    apply_command_inner(
+                        &mut guard,
+                        &mut editor,
+                        &revision,
+                        &mut history,
+                        env.actor,
+                        env.cmd,
+                        env.expected_revision,
+                    )
+                };
+                if let Ok(receipt) = &result {
+                    let _ = update_tx.send(UpdateNotification {
+                        revision: receipt.revision,
+                        dirty: None,
+                    });
+                }
+                let _ = env.reply.send(result);
+            }
+
+            Envelope::Rollback { actor, mode, reply } => {
+                let mut guard = doc.write();
+                history.rollback_actor(&actor, &mut guard, &mut editor, mode);
+                drop(guard);
+                let _ = reply.send(());
+            }
+        }
+    }
+}
+
+// ─── Optimistic-concurrency check ─────────────────────────────────────────
+
+fn check_revision(expected: Option<Revision>, revision: &Arc<AtomicU64>) -> Result<(), CoreError> {
+    let current = revision.load(Ordering::SeqCst);
+    if let Some(exp) = expected {
+        if exp != current {
+            return Err(CoreError::StaleRevision {
+                expected: exp,
+                actual: current,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Returns `true` if the command is mutating (requires the revision check).
+fn is_mutating(cmd: &Command) -> bool {
+    !matches!(cmd, Command::Undo | Command::Redo)
+}
+
+// ─── Command dispatch ─────────────────────────────────────────────────────
+
+fn apply_command_inner(
+    doc: &mut Document,
+    editor: &mut EditorState,
+    revision: &Arc<AtomicU64>,
+    history: &mut HistoryStack,
+    actor: Actor,
+    cmd: Command,
+    expected_revision: Option<Revision>,
+) -> Result<Receipt, CoreError> {
+    // Optimistic-concurrency check for mutating commands.
+    if is_mutating(&cmd) {
+        check_revision(expected_revision, revision)?;
+    }
+
+    match cmd {
+        // ── Document ────────────────────────────────────────────────────────
+        Command::NewDocument {
+            width,
+            height,
+            mode,
+            palette,
+        } => apply_new_document(doc, revision, history, width, height, mode, palette),
+
+        // ── Pixel ops ───────────────────────────────────────────────────────
+        Command::DrawPixel { layer, at, color } => {
+            let (inv, dir, n) = pixels::apply_draw_pixel_raw(doc, layer, at, color)?;
+            Ok(commit(
+                revision,
+                history,
+                actor,
+                Patch::Pixel(inv),
+                Patch::Pixel(dir),
+                n,
+            ))
+        }
+        Command::SetPixels { layer, pixels: px } => {
+            let (inv, dir, n) = pixels::apply_set_pixels_raw(doc, layer, px)?;
+            Ok(commit(
+                revision,
+                history,
+                actor,
+                Patch::Pixel(inv),
+                Patch::Pixel(dir),
+                n,
+            ))
+        }
+        Command::Erase { layer, at } => {
+            let (inv, dir, n) = pixels::apply_erase_raw(doc, layer, at)?;
+            Ok(commit(
+                revision,
+                history,
+                actor,
+                Patch::Pixel(inv),
+                Patch::Pixel(dir),
+                n,
+            ))
+        }
+        Command::ClearLayer { layer } => {
+            let (inv, dir, n) = pixels::apply_clear_layer_raw(doc, layer)?;
+            Ok(commit(
+                revision,
+                history,
+                actor,
+                Patch::Pixel(inv),
+                Patch::Pixel(dir),
+                n,
+            ))
+        }
+
+        // ── History ─────────────────────────────────────────────────────────
+        Command::Undo => apply_undo(doc, editor, revision, history),
+        Command::Redo => apply_redo(doc, editor, revision, history),
+
+        // ── Draw shapes (F-02 / F-03) ────────────────────────────────────────
+        Command::DrawLine {
+            layer,
+            from,
+            to,
+            color,
+        } => {
+            let (inv, dir, n) = shapes::apply_draw_line_raw(doc, layer, from, to, color)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::DrawRect {
+            layer,
+            from,
+            to,
+            color,
+            filled,
+        } => {
+            let (inv, dir, n) = shapes::apply_draw_rect_raw(doc, layer, from, to, color, filled)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::DrawEllipse {
+            layer,
+            center,
+            rx,
+            ry,
+            color,
+            filled,
+        } => {
+            let (inv, dir, n) =
+                shapes::apply_draw_ellipse_raw(doc, layer, center, rx, ry, color, filled)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::DrawCurve {
+            layer,
+            points,
+            color,
+        } => {
+            let (inv, dir, n) = shapes::apply_draw_curve_raw(doc, layer, points, color)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::FillBucket { layer, at, color } => {
+            let (inv, dir, n) = shapes::apply_fill_bucket_raw(doc, layer, at, color)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+
+        // ── Selection (F-04) ─────────────────────────────────────────────────
+        Command::SelectRegion { layer, from, to } => {
+            let (inv, dir, n) = selection::apply_select_region(doc, editor, layer, from, to)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::MoveSelection { dx, dy } => {
+            let (inv, dir, n) = selection::apply_move_selection(doc, editor, dx, dy)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::Copy => {
+            let (inv, dir, n) = selection::apply_copy(doc, editor)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::Paste { at, layer } => {
+            let (inv, dir, n) = selection::apply_paste(doc, editor, at, layer)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::DeleteSelection => {
+            let (inv, dir, n) = selection::apply_delete_selection(doc, editor)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+
+        // ── Layers ──────────────────────────────────────────────────────────
+        Command::NewLayer { name, above } => {
+            let (inv, dir, n) = layers::apply_new_layer(doc, name, above)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::DeleteLayer { layer } => {
+            let (inv, dir, n) = layers::apply_delete_layer(doc, layer)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::RenameLayer { layer, name } => {
+            let (inv, dir, n) = layers::apply_rename_layer(doc, layer, name)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::ReorderLayer { layer, z_order } => {
+            let (inv, dir, n) = layers::apply_reorder_layer(doc, layer, z_order)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::SetActiveLayer { layer } => {
+            let (inv, dir, n) = layers::apply_set_active_layer(doc, layer)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::SetLayerOpacity { layer, opacity } => {
+            let (inv, dir, n) = layers::apply_set_layer_opacity(doc, layer, opacity)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::SetBlendMode { layer, blend_mode } => {
+            let (inv, dir, n) = layers::apply_set_blend_mode(doc, layer, blend_mode)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::MergeLayer { layer } => {
+            let (inv, dir, n) = layers::apply_merge_layer(doc, layer)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::SetLayerVisible { layer, visible } => {
+            let (inv, dir, n) = layers::apply_set_layer_visible(doc, layer, visible)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::SetLayerLocked { layer, locked } => {
+            let (inv, dir, n) = layers::apply_set_layer_locked(doc, layer, locked)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::DuplicateLayer { layer } => {
+            let (inv, dir, n) = layers::apply_duplicate_layer(doc, layer)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::SetLayerGroup { layer, group_id } => {
+            let (inv, dir, n) = layers::apply_set_layer_group(doc, layer, group_id)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+
+        // ── Palette ─────────────────────────────────────────────────────────
+        Command::SetPalette { palette } => {
+            let (inv, dir, n) = palette::apply_set_palette(doc, palette)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::SetColorIndex { index, color } => {
+            let (inv, dir, n) = palette::apply_set_color_index(doc, index, color)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::RemapPalette { mapping } => {
+            let (inv, dir, n) = palette::apply_remap_palette(doc, mapping)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+
+        // ── Animation ───────────────────────────────────────────────────────
+        Command::AddFrame { after } => {
+            let (inv, dir, n) = anim::apply_add_frame(doc, after)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::DeleteFrame { index } => {
+            let (inv, dir, n) = anim::apply_delete_frame(doc, index)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::DuplicateFrame { index } => {
+            let (inv, dir, n) = anim::apply_duplicate_frame(doc, index)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::ReorderFrame { index, to_index } => {
+            let (inv, dir, n) = anim::apply_reorder_frame(doc, index, to_index)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::SetActiveFrame { index } => {
+            let (inv, dir, n) = anim::apply_set_active_frame(doc, index)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::SetFrameDuration { index, duration_ms } => {
+            let (inv, dir, n) = anim::apply_set_frame_duration(doc, index, duration_ms)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::SetOnionSkin {
+            enabled,
+            prev_frames,
+            next_frames,
+        } => {
+            let (inv, dir, n) =
+                anim::apply_set_onion_skin(editor, enabled, prev_frames, next_frames);
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::AddFrameTag {
+            name,
+            from_frame,
+            to_frame,
+            direction,
+        } => {
+            let (inv, dir, n) =
+                anim::apply_add_frame_tag(doc, name, from_frame, to_frame, direction)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::LinkCel {
+            frame,
+            layer,
+            linked_frame,
+        } => {
+            let (inv, dir, n) = anim::apply_link_cel(doc, frame, layer, linked_frame)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+    }
+}
+
+// ─── commit helper ────────────────────────────────────────────────────────
+
+/// Increment the revision, push a history entry, and build a `Receipt`.
+fn commit(
+    revision: &Arc<AtomicU64>,
+    history: &mut HistoryStack,
+    actor: Actor,
+    patch_inverse: Patch,
+    patch_direct: Patch,
+    affected: u64,
+) -> Receipt {
+    let new_rev = revision.fetch_add(1, Ordering::SeqCst) + 1;
+    let entry = HistoryEntry {
+        id: Uuid::new_v4(),
+        actor,
+        patch_inverse,
+        patch_direct,
+        revision: new_rev,
+        ts: Utc::now(),
+    };
+    let history_id = entry.id;
+    history.push(entry);
+    Receipt {
+        revision: new_rev,
+        affected,
+        history_id,
+    }
+}
+
+// ─── Undo / Redo ──────────────────────────────────────────────────────────
+
+fn apply_undo(
+    doc: &mut Document,
+    editor: &mut EditorState,
+    revision: &Arc<AtomicU64>,
+    history: &mut HistoryStack,
+) -> Result<Receipt, CoreError> {
+    let entry = history.undo_global(doc, editor)?;
+    let new_rev = revision.fetch_add(1, Ordering::SeqCst) + 1;
+    let affected = entry.patch_inverse.affected_count();
+    Ok(Receipt {
+        revision: new_rev,
+        affected,
+        history_id: entry.id,
+    })
+}
+
+fn apply_redo(
+    doc: &mut Document,
+    editor: &mut EditorState,
+    revision: &Arc<AtomicU64>,
+    history: &mut HistoryStack,
+) -> Result<Receipt, CoreError> {
+    let entry = history.redo(doc, editor)?;
+    let new_rev = revision.fetch_add(1, Ordering::SeqCst) + 1;
+    let affected = entry.patch_direct.affected_count();
+    Ok(Receipt {
+        revision: new_rev,
+        affected,
+        history_id: entry.id,
+    })
+}
+
+// ─── NewDocument ──────────────────────────────────────────────────────────
+
+fn apply_new_document(
+    doc: &mut Document,
+    revision: &Arc<AtomicU64>,
+    history: &mut HistoryStack,
+    width: u32,
+    height: u32,
+    mode: ColorMode,
+    palette: Option<Palette>,
+) -> Result<Receipt, CoreError> {
+    if width == 0 || height == 0 {
+        return Err(CoreError::InvalidParams(
+            "document dimensions must be non-zero".into(),
+        ));
+    }
+    *doc = create_initial_document(width, height, mode, palette);
+    history.clear();
+    let new_rev = revision.fetch_add(1, Ordering::SeqCst) + 1;
+    Ok(Receipt {
+        revision: new_rev,
+        affected: 0,
+        history_id: Uuid::new_v4(),
+    })
+}
+
+// ─── Document factory ─────────────────────────────────────────────────────
+
+/// Create a brand-new `Document` with one layer, one frame, and one empty cel.
+pub fn create_initial_document(
+    width: u32,
+    height: u32,
+    mode: ColorMode,
+    palette: Option<Palette>,
+) -> Document {
+    let layer = Layer {
+        id: Uuid::new_v4(),
+        z_order: 0,
+        name: "Layer 1".into(),
+        opacity: 1.0,
+        blend_mode: BlendMode::Normal,
+        visible: true,
+        locked: false,
+        group_id: None,
+    };
+    let frame = Frame {
+        id: Uuid::new_v4(),
+        index: 0,
+        duration_ms: 100,
+    };
+    let cel = Cel {
+        id: Uuid::new_v4(),
+        frame_id: frame.id,
+        layer_id: layer.id,
+        linked_cel_id: None,
+        buffer: PixelBuffer::new(width, height),
+    };
+    let palette = palette.unwrap_or_else(|| Palette {
+        id: Uuid::new_v4(),
+        name: "Default".into(),
+        indexed: mode == ColorMode::Indexed,
+        colors: default_palette(),
+    });
+    Document {
+        id: Uuid::new_v4(),
+        name: "Untitled".into(),
+        width,
+        height,
+        color_mode: mode,
+        active_frame: 0,
+        active_layer: 0,
+        layers: vec![layer],
+        frames: vec![frame],
+        tags: vec![],
+        cels: vec![cel],
+        palette,
+    }
+}
+
+fn default_palette() -> Vec<[u8; 4]> {
+    vec![
+        [0, 0, 0, 0],         // 0: transparent
+        [0, 0, 0, 255],       // 1: black
+        [255, 255, 255, 255], // 2: white
+        [255, 0, 0, 255],     // 3: red
+        [0, 255, 0, 255],     // 4: green
+        [0, 0, 255, 255],     // 5: blue
+        [255, 255, 0, 255],   // 6: yellow
+        [0, 255, 255, 255],   // 7: cyan
+        [255, 0, 255, 255],   // 8: magenta
+        [128, 0, 0, 255],     // 9: dark red
+        [0, 128, 0, 255],     // 10: dark green
+        [0, 0, 128, 255],     // 11: dark blue
+        [128, 128, 0, 255],   // 12: olive
+        [128, 0, 128, 255],   // 13: purple
+        [0, 128, 128, 255],   // 14: teal
+        [128, 128, 128, 255], // 15: grey
+    ]
+}

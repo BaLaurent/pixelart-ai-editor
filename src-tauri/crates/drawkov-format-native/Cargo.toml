@@ -1,0 +1,16 @@
+[package]
+name = "drawkov-format-native"
+version = "0.1.0"
+edition = "2021"
+description = "Native .drawkov container plus raster I/O: PNG, GIF, spritesheet, palette."
+
+[dependencies]
+drawkov-model = { path = "../drawkov-model" }
+drawkov-render = { path = "../drawkov-render" }
+image = { workspace = true }
+zip = { workspace = true }
+gif = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }

@@ -1,0 +1,7 @@
+{
+  "layer": null,
+  "pixels": [
+    { "x": 0, "y": 0, "color": "not-a-color" },
+    { "x": 1, "y": 0, "color": "#ff00gg00" }
+  ]
+}

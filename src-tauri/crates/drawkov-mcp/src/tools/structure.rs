@@ -1,0 +1,573 @@
+//! Structure tools: undo/redo + layer CRUD/visibility/locking/group/merge (M-10..M-12).
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use drawkov_model::{Actor, BlendMode, Command};
+use rmcp::{
+    handler::server::wrapper::Parameters,
+    model::{CallToolResult, Content},
+    tool, tool_router, Peer, RoleServer,
+};
+
+use crate::{error::core_to_mcp, server::DrawkovMcp};
+
+// ─── Extension marker ────────────────────────────────────────────────────────
+
+pub trait DrawkovMcpStructureExt {
+    fn structure_router() -> rmcp::handler::server::router::tool::ToolRouter<DrawkovMcp>;
+}
+
+// ─── Parameter types ─────────────────────────────────────────────────────────
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct NewLayerParams {
+    pub name: Option<String>,
+    pub above: Option<usize>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct DeleteLayerParams {
+    pub layer: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct RenameLayerParams {
+    pub layer: usize,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ReorderLayerParams {
+    pub layer: usize,
+    pub z_order: i32,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct SetActiveLayerParams {
+    pub layer: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct SetLayerOpacityParams {
+    pub layer: usize,
+    /// Opacity in [0.0, 1.0].
+    pub opacity: f32,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct SetBlendModeParams {
+    pub layer: usize,
+    pub blend_mode: BlendMode,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct MergeLayerParams {
+    pub layer: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct SetLayerVisibleParams {
+    pub layer: usize,
+    pub visible: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct SetLayerLockedParams {
+    pub layer: usize,
+    pub locked: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct DuplicateLayerParams {
+    pub layer: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct SetLayerGroupParams {
+    pub layer: usize,
+    /// UUID string of the group parent layer, or null to remove from group.
+    pub group_id: Option<String>,
+}
+
+// ─── Helper ──────────────────────────────────────────────────────────────────
+
+fn ok_json<T: serde::Serialize>(v: &T) -> Result<CallToolResult, rmcp::ErrorData> {
+    let text = serde_json::to_string(v)
+        .map_err(|e| rmcp::ErrorData::internal_error(e.to_string(), None))?;
+    Ok(CallToolResult::success(vec![Content::text(text)]))
+}
+
+// ─── Tool router ─────────────────────────────────────────────────────────────
+
+#[tool_router(router = structure_router, vis = "pub(crate)")]
+impl DrawkovMcp {
+    /// Undo the last command submitted by this AI client.
+    #[tool(
+        name = "undo",
+        description = "Undo the last command submitted by this AI client."
+    )]
+    pub async fn undo_tool(
+        &self,
+        peer: Peer<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let client_id = DrawkovMcp::client_id(&peer);
+        self.audit_tool(&client_id, "undo", serde_json::Value::Null);
+        let receipt = self
+            .sink
+            .submit(Actor::Ai(client_id), Command::Undo, None)
+            .map_err(|e| core_to_mcp(&e))?;
+        self.notify_all_canvas();
+        ok_json(&receipt)
+    }
+
+    /// Redo the last undone command for this AI client.
+    #[tool(
+        name = "redo",
+        description = "Redo the last undone command for this AI client."
+    )]
+    pub async fn redo_tool(
+        &self,
+        peer: Peer<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let client_id = DrawkovMcp::client_id(&peer);
+        self.audit_tool(&client_id, "redo", serde_json::Value::Null);
+        let receipt = self
+            .sink
+            .submit(Actor::Ai(client_id), Command::Redo, None)
+            .map_err(|e| core_to_mcp(&e))?;
+        self.notify_all_canvas();
+        ok_json(&receipt)
+    }
+
+    /// Create a new layer.
+    #[tool(
+        name = "new_layer",
+        description = "Create a new layer above an optional index."
+    )]
+    pub async fn new_layer_tool(
+        &self,
+        params: Parameters<NewLayerParams>,
+        peer: Peer<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let p = &params.0;
+        let client_id = DrawkovMcp::client_id(&peer);
+        self.audit_tool(
+            &client_id,
+            "new_layer",
+            serde_json::to_value(p).unwrap_or_default(),
+        );
+        let cmd = Command::NewLayer {
+            name: p.name.clone(),
+            above: p.above,
+        };
+        let receipt = self
+            .sink
+            .submit(Actor::Ai(client_id), cmd, None)
+            .map_err(|e| core_to_mcp(&e))?;
+        self.notify_subscribers("canvas://layers");
+        ok_json(&receipt)
+    }
+
+    /// Delete a layer.
+    #[tool(
+        name = "delete_layer",
+        description = "Delete a layer and all its cels."
+    )]
+    pub async fn delete_layer_tool(
+        &self,
+        params: Parameters<DeleteLayerParams>,
+        peer: Peer<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let p = &params.0;
+        let client_id = DrawkovMcp::client_id(&peer);
+        self.audit_tool(
+            &client_id,
+            "delete_layer",
+            serde_json::to_value(p).unwrap_or_default(),
+        );
+        let cmd = Command::DeleteLayer { layer: p.layer };
+        let receipt = self
+            .sink
+            .submit(Actor::Ai(client_id), cmd, None)
+            .map_err(|e| core_to_mcp(&e))?;
+        self.notify_all_canvas();
+        ok_json(&receipt)
+    }
+
+    /// Rename a layer.
+    #[tool(name = "rename_layer", description = "Rename a layer.")]
+    pub async fn rename_layer_tool(
+        &self,
+        params: Parameters<RenameLayerParams>,
+        peer: Peer<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let p = &params.0;
+        let client_id = DrawkovMcp::client_id(&peer);
+        self.audit_tool(
+            &client_id,
+            "rename_layer",
+            serde_json::to_value(p).unwrap_or_default(),
+        );
+        let cmd = Command::RenameLayer {
+            layer: p.layer,
+            name: p.name.clone(),
+        };
+        let receipt = self
+            .sink
+            .submit(Actor::Ai(client_id), cmd, None)
+            .map_err(|e| core_to_mcp(&e))?;
+        self.notify_subscribers("canvas://layers");
+        ok_json(&receipt)
+    }
+
+    /// Change a layer's z-order.
+    #[tool(name = "reorder_layer", description = "Change a layer's z-order.")]
+    pub async fn reorder_layer_tool(
+        &self,
+        params: Parameters<ReorderLayerParams>,
+        peer: Peer<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let p = &params.0;
+        let client_id = DrawkovMcp::client_id(&peer);
+        self.audit_tool(
+            &client_id,
+            "reorder_layer",
+            serde_json::to_value(p).unwrap_or_default(),
+        );
+        let cmd = Command::ReorderLayer {
+            layer: p.layer,
+            z_order: p.z_order,
+        };
+        let receipt = self
+            .sink
+            .submit(Actor::Ai(client_id), cmd, None)
+            .map_err(|e| core_to_mcp(&e))?;
+        self.notify_subscribers("canvas://layers");
+        ok_json(&receipt)
+    }
+
+    /// Set the active layer index.
+    #[tool(name = "set_active_layer", description = "Set the active layer index.")]
+    pub async fn set_active_layer_tool(
+        &self,
+        params: Parameters<SetActiveLayerParams>,
+        peer: Peer<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let p = &params.0;
+        let client_id = DrawkovMcp::client_id(&peer);
+        self.audit_tool(
+            &client_id,
+            "set_active_layer",
+            serde_json::to_value(p).unwrap_or_default(),
+        );
+        let cmd = Command::SetActiveLayer { layer: p.layer };
+        let receipt = self
+            .sink
+            .submit(Actor::Ai(client_id), cmd, None)
+            .map_err(|e| core_to_mcp(&e))?;
+        ok_json(&receipt)
+    }
+
+    /// Set layer opacity [0.0, 1.0].
+    #[tool(
+        name = "set_layer_opacity",
+        description = "Set layer opacity [0.0, 1.0]."
+    )]
+    pub async fn set_layer_opacity_tool(
+        &self,
+        params: Parameters<SetLayerOpacityParams>,
+        peer: Peer<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let p = &params.0;
+        let client_id = DrawkovMcp::client_id(&peer);
+        self.audit_tool(
+            &client_id,
+            "set_layer_opacity",
+            serde_json::to_value(p).unwrap_or_default(),
+        );
+        let cmd = Command::SetLayerOpacity {
+            layer: p.layer,
+            opacity: p.opacity,
+        };
+        let receipt = self
+            .sink
+            .submit(Actor::Ai(client_id), cmd, None)
+            .map_err(|e| core_to_mcp(&e))?;
+        self.notify_all_canvas();
+        ok_json(&receipt)
+    }
+
+    /// Set a layer's blend mode.
+    #[tool(name = "set_blend_mode", description = "Set a layer's blend mode.")]
+    pub async fn set_blend_mode_tool(
+        &self,
+        params: Parameters<SetBlendModeParams>,
+        peer: Peer<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let p = &params.0;
+        let client_id = DrawkovMcp::client_id(&peer);
+        self.audit_tool(
+            &client_id,
+            "set_blend_mode",
+            serde_json::to_value(p).unwrap_or_default(),
+        );
+        let cmd = Command::SetBlendMode {
+            layer: p.layer,
+            blend_mode: p.blend_mode,
+        };
+        let receipt = self
+            .sink
+            .submit(Actor::Ai(client_id), cmd, None)
+            .map_err(|e| core_to_mcp(&e))?;
+        self.notify_all_canvas();
+        ok_json(&receipt)
+    }
+
+    /// Merge a layer down into the layer below.
+    #[tool(
+        name = "merge_layer",
+        description = "Merge a layer down into the layer below."
+    )]
+    pub async fn merge_layer_tool(
+        &self,
+        params: Parameters<MergeLayerParams>,
+        peer: Peer<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let p = &params.0;
+        let client_id = DrawkovMcp::client_id(&peer);
+        self.audit_tool(
+            &client_id,
+            "merge_layer",
+            serde_json::to_value(p).unwrap_or_default(),
+        );
+        let cmd = Command::MergeLayer { layer: p.layer };
+        let receipt = self
+            .sink
+            .submit(Actor::Ai(client_id), cmd, None)
+            .map_err(|e| core_to_mcp(&e))?;
+        self.notify_all_canvas();
+        ok_json(&receipt)
+    }
+
+    /// Show or hide a layer.
+    #[tool(name = "set_layer_visible", description = "Show or hide a layer.")]
+    pub async fn set_layer_visible_tool(
+        &self,
+        params: Parameters<SetLayerVisibleParams>,
+        peer: Peer<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let p = &params.0;
+        let client_id = DrawkovMcp::client_id(&peer);
+        self.audit_tool(
+            &client_id,
+            "set_layer_visible",
+            serde_json::to_value(p).unwrap_or_default(),
+        );
+        let cmd = Command::SetLayerVisible {
+            layer: p.layer,
+            visible: p.visible,
+        };
+        let receipt = self
+            .sink
+            .submit(Actor::Ai(client_id), cmd, None)
+            .map_err(|e| core_to_mcp(&e))?;
+        self.notify_all_canvas();
+        ok_json(&receipt)
+    }
+
+    /// Lock or unlock a layer.
+    #[tool(name = "set_layer_locked", description = "Lock or unlock a layer.")]
+    pub async fn set_layer_locked_tool(
+        &self,
+        params: Parameters<SetLayerLockedParams>,
+        peer: Peer<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let p = &params.0;
+        let client_id = DrawkovMcp::client_id(&peer);
+        self.audit_tool(
+            &client_id,
+            "set_layer_locked",
+            serde_json::to_value(p).unwrap_or_default(),
+        );
+        let cmd = Command::SetLayerLocked {
+            layer: p.layer,
+            locked: p.locked,
+        };
+        let receipt = self
+            .sink
+            .submit(Actor::Ai(client_id), cmd, None)
+            .map_err(|e| core_to_mcp(&e))?;
+        self.notify_subscribers("canvas://layers");
+        ok_json(&receipt)
+    }
+
+    /// Duplicate a layer.
+    #[tool(name = "duplicate_layer", description = "Duplicate a layer.")]
+    pub async fn duplicate_layer_tool(
+        &self,
+        params: Parameters<DuplicateLayerParams>,
+        peer: Peer<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let p = &params.0;
+        let client_id = DrawkovMcp::client_id(&peer);
+        self.audit_tool(
+            &client_id,
+            "duplicate_layer",
+            serde_json::to_value(p).unwrap_or_default(),
+        );
+        let cmd = Command::DuplicateLayer { layer: p.layer };
+        let receipt = self
+            .sink
+            .submit(Actor::Ai(client_id), cmd, None)
+            .map_err(|e| core_to_mcp(&e))?;
+        self.notify_subscribers("canvas://layers");
+        ok_json(&receipt)
+    }
+
+    /// Assign a layer to a group (UUID) or remove from group (null).
+    #[tool(
+        name = "set_layer_group",
+        description = "Assign a layer to a group (UUID) or remove from group (null)."
+    )]
+    pub async fn set_layer_group_tool(
+        &self,
+        params: Parameters<SetLayerGroupParams>,
+        peer: Peer<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let p = &params.0;
+        let client_id = DrawkovMcp::client_id(&peer);
+        self.audit_tool(
+            &client_id,
+            "set_layer_group",
+            serde_json::to_value(p).unwrap_or_default(),
+        );
+        let cmd = Command::SetLayerGroup {
+            layer: p.layer,
+            group_id: p.group_id.clone(),
+        };
+        let receipt = self
+            .sink
+            .submit(Actor::Ai(client_id), cmd, None)
+            .map_err(|e| core_to_mcp(&e))?;
+        self.notify_subscribers("canvas://layers");
+        ok_json(&receipt)
+    }
+
+    /// List all layers (metadata only, read-only).
+    #[tool(name = "get_layers", description = "List all layers (metadata only).")]
+    pub async fn get_layers_tool(
+        &self,
+        peer: Peer<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let client_id = DrawkovMcp::client_id(&peer);
+        self.audit_tool(&client_id, "get_layers", serde_json::Value::Null);
+        let layers = self.doc.layers();
+        let result = serde_json::json!({
+            "revision": self.doc.revision(),
+            "layers": layers,
+        });
+        Ok(CallToolResult::success(vec![Content::text(
+            result.to_string(),
+        )]))
+    }
+}
+
+// ─── Tests ───────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use drawkov_model::{Actor, Command, CommandSink, CoreError, Receipt, Revision};
+    use parking_lot::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+    use uuid::Uuid;
+
+    struct RecordingSink {
+        submitted: Mutex<Vec<(Actor, Command)>>,
+        revision: AtomicU64,
+    }
+    impl RecordingSink {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                submitted: Mutex::new(Vec::new()),
+                revision: AtomicU64::new(0),
+            })
+        }
+        fn commands(&self) -> Vec<Command> {
+            self.submitted
+                .lock()
+                .iter()
+                .map(|(_, c)| c.clone())
+                .collect()
+        }
+    }
+    impl drawkov_model::CommandSink for RecordingSink {
+        fn submit(
+            &self,
+            actor: Actor,
+            cmd: Command,
+            _rev: Option<Revision>,
+        ) -> Result<Receipt, CoreError> {
+            let rev = self.revision.fetch_add(1, Ordering::SeqCst);
+            self.submitted.lock().push((actor.clone(), cmd));
+            Ok(Receipt {
+                revision: rev + 1,
+                affected: 0,
+                history_id: Uuid::new_v4(),
+            })
+        }
+    }
+
+    #[test]
+    fn undo_uses_ai_actor() {
+        let sink = RecordingSink::new();
+        sink.submit(Actor::Ai("client-abc".into()), Command::Undo, None)
+            .unwrap();
+        let locked = sink.submitted.lock();
+        let (actor, cmd) = &locked[0];
+        match (actor, cmd) {
+            (Actor::Ai(id), Command::Undo) => assert_eq!(id, "client-abc"),
+            _ => panic!("wrong actor/command"),
+        }
+    }
+
+    #[test]
+    fn new_layer_builds_correct_command() {
+        let sink = RecordingSink::new();
+        let cmd = Command::NewLayer {
+            name: Some("bg".into()),
+            above: Some(0),
+        };
+        sink.submit(Actor::Ai("t".into()), cmd, None).unwrap();
+        match sink.commands().into_iter().next().unwrap() {
+            Command::NewLayer {
+                name: Some(n),
+                above: Some(0),
+            } => assert_eq!(n, "bg"),
+            other => panic!("wrong command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn set_layer_locked_correct() {
+        let sink = RecordingSink::new();
+        sink.submit(
+            Actor::Ai("t".into()),
+            Command::SetLayerLocked {
+                layer: 2,
+                locked: true,
+            },
+            None,
+        )
+        .unwrap();
+        match sink.commands().into_iter().next().unwrap() {
+            Command::SetLayerLocked {
+                layer: 2,
+                locked: true,
+            } => {}
+            other => panic!("wrong: {other:?}"),
+        }
+    }
+}

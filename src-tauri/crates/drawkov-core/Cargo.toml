@@ -1,0 +1,11 @@
+[package]
+name = "drawkov-core"
+version = "0.1.0"
+edition = "2021"
+description = "Core engine: live document state, single-writer applier, history (undo/redo/rollback), pixel ops."
+
+[dependencies]
+drawkov-model = { path = "../drawkov-model" }
+parking_lot = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }

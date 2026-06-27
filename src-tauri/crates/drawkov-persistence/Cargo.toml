@@ -1,0 +1,13 @@
+[package]
+name = "drawkov-persistence"
+version = "0.1.0"
+edition = "2021"
+description = "Local SQLite persistence for Drawkov: settings, recent projects, macros, and AI audit log."
+
+[dependencies]
+drawkov-model = { path = "../drawkov-model" }
+rusqlite = { workspace = true }
+chrono = { workspace = true }
+serde_json = { workspace = true }
+parking_lot = { workspace = true }
+thiserror = { workspace = true }
