@@ -101,19 +101,14 @@ pub fn apply_remap_palette(
         for (x, y, raw) in cel.buffer.iter_nonempty().collect::<Vec<_>>() {
             // In indexed mode the pixel is stored as [idx_lo, idx_hi, 0, 255].
             // A transparent pixel is [0,0,0,0] and means "empty", skip.
-            let old_idx = (raw[0] as u16) | ((raw[1] as u16) << 8);
+            let old_idx = drawkov_model::decode_index(raw);
             if old_idx as usize >= n {
                 // Pixel index out of current palette range — leave unchanged.
                 continue;
             }
             let new_idx = mapping[old_idx as usize];
             if new_idx != old_idx {
-                let new_raw = [
-                    (new_idx & 0xFF) as u8,
-                    ((new_idx >> 8) & 0xFF) as u8,
-                    0,
-                    255,
-                ];
+                let new_raw = drawkov_model::encode_index(new_idx);
                 cel.buffer.set(x, y, new_raw);
                 total_written += 1;
             }

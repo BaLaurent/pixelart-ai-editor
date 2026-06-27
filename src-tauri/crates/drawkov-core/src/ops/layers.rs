@@ -427,7 +427,7 @@ pub fn apply_set_layer_group(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use drawkov_model::{BlendMode, Cel, Color, ColorMode, Frame, Layer, Palette, PixelBuffer};
+    use drawkov_model::{BlendMode, Cel, ColorMode, Frame, Layer, Palette, PixelBuffer};
     use uuid::Uuid;
 
     fn make_two_layer_doc() -> Document {
@@ -585,7 +585,7 @@ mod tests {
             .set(3, 3, [0, 0, 255, 255]);
 
         // MergeLayer(1) = merge layer 1 (top) DOWN into layer 0 (bottom).
-        let (inv, dir, _) = apply_merge_layer(&mut doc, 1).unwrap();
+        let (inv, _dir, _) = apply_merge_layer(&mut doc, 1).unwrap();
         assert_eq!(doc.layers.len(), 1, "source layer removed");
         // The composited pixel at (3,3) is red-over-blue (fully opaque src → pure red).
         assert_eq!(doc.cels[0].buffer.get(3, 3), Some([255, 0, 0, 255]));

@@ -22,7 +22,7 @@ use tauri::State;
 use arc_swap::ArcSwap;
 use drawkov_core::RollbackMode;
 use drawkov_format_native::write_drawkov;
-use drawkov_model::{Actor, AuditEntry, AuditKind, AuditSink, DocRead};
+use drawkov_model::{Actor, AuditEntry, AuditKind, AuditSink};
 
 use crate::error::IpcError;
 use crate::state::{AppState, EngineHandles};

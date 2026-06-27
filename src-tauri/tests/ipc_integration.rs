@@ -4,18 +4,8 @@
 //! No Tauri runtime required — we construct AppState directly and call the
 //! underlying crates.
 
-use std::sync::Arc;
-
 use drawkov_core::{start_engine_blank, RollbackMode};
 use drawkov_model::{Actor, Color, ColorMode, Command, CommandSink, Coord, DocRead, Settings};
-use drawkov_persistence::Db;
-
-fn make_db() -> Arc<Db> {
-    // In-memory SQLite; the `open_in_memory` method is pub(crate) in the crate.
-    // Use a temp file as a substitute for external tests.
-    let tmp = tempfile::NamedTempFile::new().unwrap();
-    Arc::new(Db::open(tmp.path()).unwrap())
-}
 
 /// Verify that draw_pixel advances the revision and sets the pixel.
 #[test]
@@ -66,7 +56,7 @@ fn undo_redo_reverts_and_reapplies() {
     )
     .unwrap();
 
-    let after_draw = engine.snapshot().revision();
+    let _after_draw = engine.snapshot().revision();
 
     // Undo — pixel should be gone.
     sink.submit(Actor::Human, Command::Undo, None).unwrap();
@@ -184,7 +174,7 @@ fn ai_panic_rollback_reverts_ai_patches() {
 #[test]
 fn update_channel_receives_notification() {
     let settings = Settings::default();
-    let (engine, sink, updates) =
+    let (_engine, sink, updates) =
         start_engine_blank(8, 8, ColorMode::Rgba, None, settings.history_limit);
 
     // No notifications yet.

@@ -547,7 +547,7 @@ impl DrawkovMcp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use drawkov_model::{AuditEntry, Color, Command, CommandSink, CoreError, Receipt, Revision};
+    use drawkov_model::{Color, Command, CommandSink, CoreError, Receipt, Revision};
     use parking_lot::Mutex;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;

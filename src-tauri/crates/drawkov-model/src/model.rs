@@ -77,6 +77,29 @@ impl<'de> Deserialize<'de> for PixelBuffer {
     }
 }
 
+/// Encode a palette index into the 4-byte cell used by [`ColorMode::Indexed`].
+///
+/// Layout: `[idx_lo, idx_hi, 0, 255]` — little-endian `u16` in bytes 0..2, byte 2
+/// always 0, byte 3 = 255 marking a written cell. This is the **single source of
+/// truth** for the indexed-pixel byte convention; `drawkov-core`,
+/// `drawkov-render`, and `drawkov-format-interop` encode/decode through here so
+/// the layout can never drift between writer and readers.
+#[inline]
+pub fn encode_index(index: u16) -> [u8; 4] {
+    [(index & 0xFF) as u8, (index >> 8) as u8, 0, 255]
+}
+
+/// Decode the palette index from a [`ColorMode::Indexed`] cell.
+///
+/// Inverse of [`encode_index`] over the low two bytes; the written marker
+/// (byte 3) is ignored. An empty/transparent cell (`[0, 0, 0, 0]`) decodes to
+/// `0`; callers needing to tell "index 0" from "transparent" must check byte 3
+/// (or alpha) first.
+#[inline]
+pub fn decode_index(raw: [u8; 4]) -> u16 {
+    (raw[0] as u16) | ((raw[1] as u16) << 8)
+}
+
 impl PixelBuffer {
     /// Create an empty buffer. No tile memory is allocated until the first `set`.
     pub fn new(width: u32, height: u32) -> Self {

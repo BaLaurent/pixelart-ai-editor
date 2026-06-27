@@ -110,13 +110,23 @@ pub fn write_aseprite<W: Write>(doc: &Document, mut w: W) -> Result<(), InteropE
                     // Locate the source cel.
                     if let Some(src) = cel_by_id.get(&linked_id) {
                         if src.layer_id == layer.id {
-                            // Same layer → Aseprite linked cel (type 1).
-                            let src_fi = doc
-                                .frames
-                                .iter()
-                                .position(|f| f.id == src.frame_id)
-                                .unwrap_or(0) as u16;
-                            chunks.push(linked_cel_chunk(li, src_fi));
+                            // Same layer → Aseprite linked cel (type 1), but only
+                            // when the source frame still exists. A missing source
+                            // frame would otherwise silently point the link at the
+                            // wrong frame (index 0); embed the resolved pixels
+                            // instead so the export stays faithful.
+                            match doc.frames.iter().position(|f| f.id == src.frame_id) {
+                                Some(src_fi) => chunks.push(linked_cel_chunk(li, src_fi as u16)),
+                                None => {
+                                    let raw = buffer_to_raw_bytes(&src.buffer, doc.color_mode);
+                                    chunks.push(compressed_cel_chunk(
+                                        li,
+                                        doc.width,
+                                        doc.height,
+                                        &raw,
+                                    )?);
+                                }
+                            }
                         } else {
                             // Cross-layer link → resolve pixels.
                             let raw = buffer_to_raw_bytes(&src.buffer, doc.color_mode);

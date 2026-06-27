@@ -176,7 +176,7 @@ pub(crate) fn resolve_pixel(raw: [u8; 4], color_mode: ColorMode, palette: &[[u8;
     match color_mode {
         ColorMode::Rgba => raw,
         ColorMode::Indexed => {
-            let idx = (raw[0] as u16) | ((raw[1] as u16) << 8);
+            let idx = drawkov_model::decode_index(raw);
             palette.get(idx as usize).copied().unwrap_or([0, 0, 0, 0])
         }
     }

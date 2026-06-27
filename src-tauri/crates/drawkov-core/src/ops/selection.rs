@@ -359,9 +359,8 @@ pub fn apply_delete_selection(
 mod tests {
     use super::*;
     use crate::history::apply_history_patch;
-    use crate::ops::pixels::color_to_raw;
     use drawkov_model::{
-        BlendMode, Cel, Color, ColorMode, Coord, Document, Frame, Layer, Palette, PixelBuffer,
+        BlendMode, Cel, ColorMode, Coord, Document, Frame, Layer, Palette, PixelBuffer,
     };
     use uuid::Uuid;
 

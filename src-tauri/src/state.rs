@@ -60,9 +60,8 @@ impl CommandSink for AppCommandSink {
 
 /// A stable `Arc<dyn DocRead>` that takes a fresh snapshot on every call.
 ///
-/// The `document()` method panics — it is for compositor/exporter use only.
-/// For export operations take `engine_handles.load().engine.snapshot()` at
-/// the call site.
+/// `document_owned()` takes a fresh engine snapshot on each call; there is no
+/// borrowing `document()` accessor, since the live engine is lock-guarded.
 pub struct AppDocRead(pub Arc<ArcSwap<EngineHandles>>);
 
 impl DocRead for AppDocRead {
@@ -90,21 +89,10 @@ impl DocRead for AppDocRead {
         self.0.load().engine.snapshot().get_pixels(x, y, w, h)
     }
 
-    /// **Not available through the swappable MCP handle.**
-    ///
-    /// For compositor/exporter use, take `engine_handles.load().engine.snapshot()`
-    /// at the call site; `DocSnapshot` implements `DocRead` with a full `document()`.
-    fn document(&self) -> &Document {
-        unimplemented!(
-            "document() is compositor/exporter-only; \
-             call engine_handles.load().engine.snapshot() at the call site"
-        )
-    }
-
     /// Owned snapshot of the live document via the engine snapshot.
     ///
-    /// `Engine::snapshot()` returns a `DocSnapshot` backed by an owned clone
-    /// whose `document()` is valid, so this avoids the panicking `document()`.
+    /// `Engine::snapshot()` returns a `DocSnapshot` backed by an owned clone,
+    /// so this is a cheap clone of an already-isolated document.
     fn document_owned(&self) -> Document {
         self.0.load().engine.snapshot().document().clone()
     }

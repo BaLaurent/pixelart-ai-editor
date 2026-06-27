@@ -314,7 +314,7 @@ fn indexed_top_pixel(
         if let Some(raw) = buf.get(cx, cy) {
             // Indexed convention: raw = [idx_lo, idx_hi, 0, 255]
             if raw[3] > 0 {
-                let idx = (raw[0] as u16) | ((raw[1] as u16) << 8);
+                let idx = drawkov_model::decode_index(raw);
                 return Some(idx);
             }
         }

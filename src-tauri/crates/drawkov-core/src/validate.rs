@@ -76,7 +76,7 @@ pub fn resolve_layer(layer: Option<usize>, doc: &Document) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use drawkov_model::{BlendMode, Document, Frame, Layer, Palette, PixelBuffer};
+    use drawkov_model::{BlendMode, Document, Frame, Layer, Palette};
     use uuid::Uuid;
 
     fn tiny_doc(locked_layer: bool) -> Document {

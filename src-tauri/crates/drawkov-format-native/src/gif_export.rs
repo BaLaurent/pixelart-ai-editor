@@ -101,8 +101,8 @@ mod tests {
         fn get_pixels(&self, _x: u32, _y: u32, _w: u32, _h: u32) -> Result<Vec<Color>, CoreError> {
             Ok(vec![])
         }
-        fn document(&self) -> &Document {
-            &self.0
+        fn document_owned(&self) -> Document {
+            self.0.clone()
         }
     }
 

@@ -1,8 +1,8 @@
 //! Pixel-conversion helpers shared between ORA and Aseprite exporters.
 //!
-//! Mirrors the indexed-pixel convention from `drawkov-render`:
-//! an indexed pixel is stored as `[idx_lo, idx_hi, 0, 255]`;
-//! `[0, 0, 0, 0]` = transparent / no pixel.
+//! Uses the canonical indexed-pixel convention from `drawkov_model`
+//! (`encode_index`/`decode_index`): an indexed pixel is `[idx_lo, idx_hi, 0, 255]`
+//! and `[0, 0, 0, 0]` = transparent / no pixel.
 
 use drawkov_model::{ColorMode, PixelBuffer};
 use image::RgbaImage;
@@ -19,7 +19,7 @@ pub fn resolve_pixel(raw: [u8; 4], color_mode: ColorMode, palette: &[[u8; 4]]) -
     match color_mode {
         ColorMode::Rgba => raw,
         ColorMode::Indexed => {
-            let idx = raw[0] as u16 | ((raw[1] as u16) << 8);
+            let idx = drawkov_model::decode_index(raw);
             palette.get(idx as usize).copied().unwrap_or([0, 0, 0, 0])
         }
     }

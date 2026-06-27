@@ -1,15 +1,8 @@
 //! Integration test: consent grant/revoke, settings persistence.
 
-use std::sync::Arc;
-
 use drawkov_model::Settings;
 use drawkov_persistence::Db;
 use drawkov_security::{ConsentStore, Mode};
-
-fn make_db() -> Arc<Db> {
-    let tmp = tempfile::NamedTempFile::new().unwrap();
-    Arc::new(Db::open(tmp.path()).unwrap())
-}
 
 /// Verify that an unconsented client is not accessible via ConsentStore::mode.
 #[test]

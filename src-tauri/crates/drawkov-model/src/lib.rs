@@ -32,5 +32,7 @@ pub use command::{Command, PixelEntry};
 pub use error::CoreError;
 pub use ids::{Actor, BlendMode, Color, ColorMode, Coord, Revision, TagDirection};
 pub use macro_def::MacroDef;
-pub use model::{Cel, Document, Frame, FrameTag, Layer, Palette, PixelBuffer};
+pub use model::{
+    decode_index, encode_index, Cel, Document, Frame, FrameTag, Layer, Palette, PixelBuffer,
+};
 pub use settings::Settings;

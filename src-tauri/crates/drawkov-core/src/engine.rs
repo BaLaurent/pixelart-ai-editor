@@ -53,6 +53,14 @@ impl DocSnapshot {
     fn new(doc: Document, revision: Revision) -> Self {
         DocSnapshot { doc, revision }
     }
+
+    /// Borrow the held document directly (compositor / exporter use).
+    ///
+    /// Available only on the concrete `DocSnapshot`, never through `dyn DocRead`,
+    /// so trait-object callers cannot rely on a borrow a live reader can't give.
+    pub fn document(&self) -> &Document {
+        &self.doc
+    }
 }
 
 impl DocRead for DocSnapshot {
@@ -80,14 +88,10 @@ impl DocRead for DocSnapshot {
         get_pixels_from_doc(&self.doc, x, y, w, h)
     }
 
-    fn document(&self) -> &Document {
-        &self.doc
+    fn document_owned(&self) -> Document {
+        self.doc.clone()
     }
 }
-
-// DocSnapshot is Send+Sync because Document is.
-unsafe impl Send for DocSnapshot {}
-unsafe impl Sync for DocSnapshot {}
 
 // ─── Engine ────────────────────────────────────────────────────────────────
 
@@ -270,7 +274,7 @@ pub fn start_engine_blank(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use drawkov_model::{Color, ColorMode, Command, Coord, DocRead, PixelEntry, Settings};
+    use drawkov_model::{Color, ColorMode, Command, Coord, DocRead, Settings};
 
     fn settings() -> usize {
         Settings::default().history_limit
@@ -302,7 +306,7 @@ mod tests {
     // TC-ENG-02: Revision monotonically increases.
     #[test]
     fn revision_monotonic() {
-        let (engine, sink, _rx) = start_engine_blank(8, 8, ColorMode::Rgba, None, settings());
+        let (_engine, sink, _rx) = start_engine_blank(8, 8, ColorMode::Rgba, None, settings());
 
         for i in 0u32..10 {
             let receipt = sink

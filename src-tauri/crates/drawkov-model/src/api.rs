@@ -69,18 +69,14 @@ pub trait DocRead: Send + Sync {
     fn palette(&self) -> PaletteInfo;
     /// Read a rectangular region of the composited canvas (all visible layers).
     fn get_pixels(&self, x: u32, y: u32, w: u32, h: u32) -> Result<Vec<Color>, CoreError>;
-    /// Direct reference to the live document (for compositor / exporter only).
-    ///
-    /// **Must not be used to mutate the document.**  The core applier is the sole
-    /// mutator; callers receiving this reference must treat it as read-only.
-    fn document(&self) -> &Document;
     /// Owned snapshot of the current document (for compositor / exporter).
     ///
-    /// Default clones via [`document`](DocRead::document); live readers that
-    /// cannot borrow the doc (e.g. lock-guarded) MUST override this.
-    fn document_owned(&self) -> Document {
-        self.document().clone()
-    }
+    /// Returns an owned clone of the document. Concrete snapshot types clone
+    /// the document they hold; lock-guarded or swappable handles take their
+    /// snapshot here. This is the *only* whole-document accessor on the trait:
+    /// no `&Document` borrow is exposed, because a live lock-guarded reader
+    /// cannot hand out a stable reference.
+    fn document_owned(&self) -> Document;
 }
 
 // Object-safety smoke test (compile-time only).

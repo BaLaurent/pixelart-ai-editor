@@ -38,9 +38,7 @@ pub const MAX_BATCH: usize = 100_000;
 pub fn color_to_raw(color: Color, mode: ColorMode) -> Result<[u8; 4], CoreError> {
     match (color, mode) {
         (Color::Rgba(r, g, b, a), ColorMode::Rgba) => Ok([r, g, b, a]),
-        (Color::Index(i), ColorMode::Indexed) => {
-            Ok([(i & 0xFF) as u8, ((i >> 8) & 0xFF) as u8, 0, 255])
-        }
+        (Color::Index(i), ColorMode::Indexed) => Ok(drawkov_model::encode_index(i)),
         (Color::Rgba(..), ColorMode::Indexed) => Err(CoreError::InvalidParams(
             "document is indexed mode but received RGBA color".into(),
         )),
@@ -54,7 +52,7 @@ pub fn color_to_raw(color: Color, mode: ColorMode) -> Result<[u8; 4], CoreError>
 pub fn raw_to_color(rgba: [u8; 4], mode: ColorMode) -> Color {
     match mode {
         ColorMode::Rgba => Color::Rgba(rgba[0], rgba[1], rgba[2], rgba[3]),
-        ColorMode::Indexed => Color::Index((rgba[0] as u16) | ((rgba[1] as u16) << 8)),
+        ColorMode::Indexed => Color::Index(drawkov_model::decode_index(rgba)),
     }
 }
 
@@ -758,7 +756,6 @@ mod tests {
         assert_eq!(doc.cels[0].buffer.get(0, 0), None);
         assert_eq!(doc.cels[0].buffer.get(1, 1), None);
         // Apply inverse → pixels restored.
-        use crate::history::PixelPatch as PP;
         for (x, y, rgba) in &inv.pixels {
             doc.cels[0].buffer.set(*x, *y, *rgba);
         }

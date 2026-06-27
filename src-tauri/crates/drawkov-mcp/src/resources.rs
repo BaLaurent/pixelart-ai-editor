@@ -179,7 +179,7 @@ fn revision_meta(revision: u64) -> Meta {
 mod tests {
     use super::*;
     use drawkov_model::{
-        AuditEntry, AuditKind, BlendMode, Cel, Color, ColorMode, CoreError, DocInfo, DocRead,
+        AuditEntry, BlendMode, Cel, Color, ColorMode, CoreError, DocInfo, DocRead,
         Document, Frame, FrameInfo, Layer, LayerInfo, Palette, PaletteInfo, PixelBuffer, Revision,
     };
     use std::sync::Arc;
@@ -225,8 +225,8 @@ mod tests {
         fn get_pixels(&self, _x: u32, _y: u32, _w: u32, _h: u32) -> Result<Vec<Color>, CoreError> {
             Ok(vec![])
         }
-        fn document(&self) -> &drawkov_model::Document {
-            &self.doc
+        fn document_owned(&self) -> drawkov_model::Document {
+            self.doc.clone()
         }
     }
 

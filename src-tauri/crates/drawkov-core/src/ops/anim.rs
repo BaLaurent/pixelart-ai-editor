@@ -269,27 +269,26 @@ pub fn apply_link_cel(
     let link_frame_id = doc.frames[linked_frame].id;
     let layer_id = doc.layers[layer].id;
 
-    // Ensure the source cel (the one being linked to) exists.
-    if !doc
-        .cels
-        .iter()
-        .any(|c| c.frame_id == link_frame_id && c.layer_id == layer_id)
-    {
-        doc.cels.push(Cel {
-            id: Uuid::new_v4(),
-            frame_id: link_frame_id,
-            layer_id,
-            linked_cel_id: None,
-            buffer: PixelBuffer::new(width, height),
-        });
-    }
-
-    let source_cel_id = doc
+    // Ensure the source cel (the one being linked to) exists, capturing its id
+    // either from the existing cel or the one we create. Single scan, no panic.
+    let source_cel_id = match doc
         .cels
         .iter()
         .find(|c| c.frame_id == link_frame_id && c.layer_id == layer_id)
-        .expect("just created")
-        .id;
+    {
+        Some(c) => c.id,
+        None => {
+            let id = Uuid::new_v4();
+            doc.cels.push(Cel {
+                id,
+                frame_id: link_frame_id,
+                layer_id,
+                linked_cel_id: None,
+                buffer: PixelBuffer::new(width, height),
+            });
+            id
+        }
+    };
 
     // Get or create the cel that will become the link.
     if !doc
@@ -338,7 +337,7 @@ mod tests {
     use crate::history::apply_history_patch;
     use crate::state::EditorState;
     use drawkov_model::{
-        BlendMode, Cel, Color, ColorMode, Frame, Layer, Palette, PixelBuffer, TagDirection,
+        BlendMode, Cel, ColorMode, Frame, Layer, Palette, PixelBuffer, TagDirection,
     };
     use uuid::Uuid;
 
