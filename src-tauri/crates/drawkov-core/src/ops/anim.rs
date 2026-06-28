@@ -52,7 +52,7 @@ pub fn apply_add_frame(
     doc.active_frame = insert_pos;
 
     let dir = snap_frames_cels(doc);
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 fn normalize_frame_indices(doc: &mut Document) {
@@ -89,7 +89,7 @@ pub fn apply_delete_frame(
     }
 
     let dir = snap_frames_cels(doc);
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 // ─── DuplicateFrame ────────────────────────────────────────────────────────
@@ -135,7 +135,7 @@ pub fn apply_duplicate_frame(
 
     doc.active_frame = insert_pos;
     let dir = snap_frames_cels(doc);
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 // ─── ReorderFrame ──────────────────────────────────────────────────────────
@@ -157,7 +157,7 @@ pub fn apply_reorder_frame(
     normalize_frame_indices(doc);
 
     let dir = Patch::meta(MetaPatch::frames(doc.frames.clone(), doc.active_frame));
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 // ─── SetActiveFrame ────────────────────────────────────────────────────────
@@ -171,7 +171,7 @@ pub fn apply_set_active_frame(
     doc.active_frame = index;
     let inv = Patch::meta(MetaPatch::active_frame(old));
     let dir = Patch::meta(MetaPatch::active_frame(index));
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 // ─── SetFrameDuration ──────────────────────────────────────────────────────
@@ -185,7 +185,7 @@ pub fn apply_set_frame_duration(
     let inv = Patch::meta(MetaPatch::frames(doc.frames.clone(), doc.active_frame));
     doc.frames[index].duration_ms = duration_ms;
     let dir = Patch::meta(MetaPatch::frames(doc.frames.clone(), doc.active_frame));
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 // ─── SetOnionSkin ──────────────────────────────────────────────────────────
@@ -205,11 +205,15 @@ pub fn apply_set_onion_skin(
     editor.onion_skin = new_settings.clone();
     let inv = Patch::meta(MetaPatch::onion_skin(old));
     let dir = Patch::meta(MetaPatch::onion_skin(new_settings));
-    (inv, dir, 0)
+    (inv, dir, 1)
 }
 
 // ─── AddFrameTag ───────────────────────────────────────────────────────────
 
+/// Create a frame tag spanning `[from_frame, to_frame]`.
+///
+/// Returns `affected = 1` representing the single `FrameTag` structural
+/// element created.  This is not a pixel count.
 pub fn apply_add_frame_tag(
     doc: &mut Document,
     name: String,
@@ -234,7 +238,7 @@ pub fn apply_add_frame_tag(
         direction,
     });
     let dir = Patch::meta(MetaPatch::tags(doc.tags.clone()));
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 // ─── LinkCel ───────────────────────────────────────────────────────────────
@@ -245,6 +249,9 @@ pub fn apply_add_frame_tag(
 /// is redirected to the `(linked_frame, layer)` cel's buffer.
 ///
 /// The linked cel's own buffer is cleared (it is now just a reference).
+///
+/// Returns `affected = 1` representing the single cel link established.
+/// This is not a pixel count.
 pub fn apply_link_cel(
     doc: &mut Document,
     frame: usize,
@@ -316,7 +323,7 @@ pub fn apply_link_cel(
     linking_cel.buffer = PixelBuffer::new(width, height);
 
     let dir = Patch::meta(MetaPatch::cels(doc.cels.clone()));
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 // ─── Validation helper ─────────────────────────────────────────────────────
@@ -514,11 +521,12 @@ mod tests {
     #[test]
     fn add_frame_tag() {
         let mut doc = make_doc_2f_2l();
-        apply_add_frame_tag(&mut doc, "run".into(), 0, 1, TagDirection::Forward).unwrap();
+        let (_, _, n) = apply_add_frame_tag(&mut doc, "run".into(), 0, 1, TagDirection::Forward).unwrap();
         assert_eq!(doc.tags.len(), 1);
         assert_eq!(doc.tags[0].name, "run");
         assert_eq!(doc.tags[0].from_frame, 0);
         assert_eq!(doc.tags[0].to_frame, 1);
+        assert_eq!(n, 1, "add_frame_tag affected count must be 1");
     }
 
     // TC-ANIM-10: AddFrameTag from > to rejected.
@@ -539,7 +547,7 @@ mod tests {
         doc.cels[0].buffer.set(2, 2, [255, 0, 0, 255]);
 
         // Link frame 1, layer 0 → frame 0, layer 0.
-        apply_link_cel(&mut doc, 1, 0, 0).unwrap();
+        let (_, _, n) = apply_link_cel(&mut doc, 1, 0, 0).unwrap();
 
         // The cel at (frame=1, layer=0) should now have linked_cel_id set.
         let f1_id = doc.frames[1].id;
@@ -550,6 +558,7 @@ mod tests {
             .find(|c| c.frame_id == f1_id && c.layer_id == l0_id)
             .unwrap();
         assert!(linked_cel.linked_cel_id.is_some(), "link is set");
+        assert_eq!(n, 1, "apply_link_cel affected count must be 1");
 
         // Reading via linked path: frame1/layer0's linked buffer shows frame0's pixel.
         use crate::ops::pixels::read_pixel_at_linked;
@@ -579,5 +588,29 @@ mod tests {
         assert_eq!(doc.frames.len(), 2);
         apply_history_patch(&mut doc, &mut editor, &dir).unwrap();
         assert_eq!(doc.frames.len(), 3);
+    }
+
+    // TC-ANIM-13: apply_add_frame returns affected == 1.
+    #[test]
+    fn add_frame_affected_count() {
+        let mut doc = make_doc_2f_2l();
+        let (_, _, n) = apply_add_frame(&mut doc, None).unwrap();
+        assert_eq!(n, 1, "apply_add_frame affected count must be 1");
+    }
+
+    // TC-ANIM-14: apply_set_frame_duration returns affected == 1.
+    #[test]
+    fn set_frame_duration_affected_count() {
+        let mut doc = make_doc_2f_2l();
+        let (_, _, n) = apply_set_frame_duration(&mut doc, 0, 300).unwrap();
+        assert_eq!(n, 1, "apply_set_frame_duration affected count must be 1");
+    }
+
+    // TC-ANIM-15: apply_set_onion_skin returns affected == 1.
+    #[test]
+    fn set_onion_skin_affected_count() {
+        let mut editor = EditorState::default();
+        let (_, _, n) = apply_set_onion_skin(&mut editor, true, 1, 1);
+        assert_eq!(n, 1, "apply_set_onion_skin affected count must be 1");
     }
 }

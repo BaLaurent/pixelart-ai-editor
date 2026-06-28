@@ -230,14 +230,6 @@ impl Patch {
     pub fn compound(pp: PixelPatch, mp: MetaPatch) -> Self {
         Patch::Compound(Box::new(pp), Box::new(mp))
     }
-    /// Number of pixels touched (for `Receipt.affected`).
-    pub fn affected_count(&self) -> u64 {
-        match self {
-            Patch::Pixel(pp) => pp.pixels.len() as u64,
-            Patch::Meta(_) => 0,
-            Patch::Compound(pp, _) => pp.pixels.len() as u64,
-        }
-    }
 }
 
 // ─── History entry ─────────────────────────────────────────────────────────
@@ -252,6 +244,10 @@ pub struct HistoryEntry {
     /// Apply to re-execute the command (redo).
     pub patch_direct: Patch,
     pub revision: Revision,
+    /// Units affected by this command (pixels for pixel commands, structural
+    /// elements for metadata commands).  Recorded at commit; replayed verbatim
+    /// on undo/redo so the reported count stays consistent across do/undo/redo.
+    pub affected: u64,
     pub ts: DateTime<Utc>,
 }
 
@@ -686,6 +682,7 @@ mod tests {
                 pixels: vec![(x, y, new_rgba)],
             }),
             revision,
+            affected: 1,
             ts: Utc::now(),
         }
     }
@@ -827,6 +824,7 @@ mod tests {
             patch_inverse: Patch::meta(MetaPatch::active_layer(0)),
             patch_direct: Patch::meta(MetaPatch::active_layer(0)),
             revision: 1,
+            affected: 1,
             ts: Utc::now(),
         };
         stack.push(meta_entry);
@@ -1005,6 +1003,7 @@ mod tests {
             patch_inverse: inv,
             patch_direct: dir,
             revision: 1,
+            affected: 1,
             ts: Utc::now(),
         };
         stack.push(entry);

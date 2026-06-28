@@ -24,7 +24,9 @@ use crate::model::Document;
 pub struct Receipt {
     /// New document revision after the command was applied.
     pub revision: Revision,
-    /// Number of pixels changed by this command (for UI progress / rate accounting).
+    /// Units affected by this command: pixels for pixel commands, structural
+    /// elements (layers, frames, tags, palette entries, links) for metadata
+    /// commands.  For UI progress / rate accounting and success signalling.
     pub affected: u64,
     /// UUID of the history entry created for undo/redo.
     pub history_id: Uuid,

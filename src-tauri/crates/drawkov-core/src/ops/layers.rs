@@ -1,6 +1,8 @@
 //! Layer CRUD and property commands.
 //!
 //! Every op returns `(Patch, Patch, u64)` — inverse, direct, affected_count.
+//! For structural (metadata) ops `affected_count` is 1 (one structural unit
+//! created or changed); it is not a pixel count.
 //! All structural changes use `Patch::Meta` with full `doc.layers` (and
 //! `doc.cels` where cels are added/removed) snapshots so undo restores
 //! the exact pre-command state.
@@ -93,7 +95,7 @@ pub fn apply_new_layer(
     doc.active_layer = insert_pos;
 
     let dir = snap_dir(doc);
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 // ─── DeleteLayer ───────────────────────────────────────────────────────────
@@ -124,7 +126,7 @@ pub fn apply_delete_layer(
     }
 
     let dir = snap_dir(doc);
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 // ─── RenameLayer ───────────────────────────────────────────────────────────
@@ -138,7 +140,7 @@ pub fn apply_rename_layer(
     let inv = snap_layers_inv(doc);
     doc.layers[layer].name = name;
     let dir = snap_layers_dir(doc);
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 // ─── ReorderLayer ──────────────────────────────────────────────────────────
@@ -162,7 +164,7 @@ pub fn apply_reorder_layer(
     // (normalize_z_orders has already clamped it if needed.)
 
     let dir = snap_layers_dir(doc);
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 // ─── SetActiveLayer ────────────────────────────────────────────────────────
@@ -176,7 +178,7 @@ pub fn apply_set_active_layer(
     doc.active_layer = layer;
     let inv = Patch::meta(MetaPatch::active_layer(old));
     let dir = Patch::meta(MetaPatch::active_layer(layer));
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 // ─── SetLayerOpacity ───────────────────────────────────────────────────────
@@ -195,7 +197,7 @@ pub fn apply_set_layer_opacity(
     let inv = snap_layers_inv(doc);
     doc.layers[layer].opacity = opacity;
     let dir = snap_layers_dir(doc);
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 // ─── SetBlendMode ──────────────────────────────────────────────────────────
@@ -209,7 +211,7 @@ pub fn apply_set_blend_mode(
     let inv = snap_layers_inv(doc);
     doc.layers[layer].blend_mode = blend_mode;
     let dir = snap_layers_dir(doc);
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 // ─── MergeLayer ────────────────────────────────────────────────────────────
@@ -288,7 +290,7 @@ pub fn apply_merge_layer(
     normalize_z_orders(doc);
 
     let dir = snap_dir(doc);
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 fn alpha_over(dst: [u8; 4], src: [u8; 4]) -> [u8; 4] {
@@ -320,7 +322,7 @@ pub fn apply_set_layer_visible(
     let inv = snap_layers_inv(doc);
     doc.layers[layer].visible = visible;
     let dir = snap_layers_dir(doc);
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 // ─── SetLayerLocked ────────────────────────────────────────────────────────
@@ -334,7 +336,7 @@ pub fn apply_set_layer_locked(
     let inv = snap_layers_inv(doc);
     doc.layers[layer].locked = locked;
     let dir = snap_layers_dir(doc);
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 // ─── DuplicateLayer ────────────────────────────────────────────────────────
@@ -382,7 +384,7 @@ pub fn apply_duplicate_layer(
 
     doc.active_layer = insert_pos;
     let dir = snap_dir(doc);
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 // ─── SetLayerGroup ─────────────────────────────────────────────────────────
@@ -419,7 +421,7 @@ pub fn apply_set_layer_group(
     let inv = snap_layers_inv(doc);
     doc.layers[layer].group_id = parsed_group;
     let dir = snap_layers_dir(doc);
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 // ─── Tests ─────────────────────────────────────────────────────────────────
@@ -705,5 +707,29 @@ mod tests {
         apply_reorder_layer(&mut doc, 1, 0).unwrap();
         // Layer that was at index 1 is now at index 0.
         assert_eq!(doc.layers[0].name, name_l1);
+    }
+
+    // TC-LAYER-17: new_layer returns affected_count == 1.
+    #[test]
+    fn new_layer_affected_count() {
+        let mut doc = make_two_layer_doc();
+        let (_, _, n) = apply_new_layer(&mut doc, Some("X".into()), None).unwrap();
+        assert_eq!(n, 1, "new_layer must report 1 structural unit affected");
+    }
+
+    // TC-LAYER-18: rename_layer returns affected_count == 1.
+    #[test]
+    fn rename_layer_affected_count() {
+        let mut doc = make_two_layer_doc();
+        let (_, _, n) = apply_rename_layer(&mut doc, 0, "Renamed".into()).unwrap();
+        assert_eq!(n, 1, "rename_layer must report 1 structural unit affected");
+    }
+
+    // TC-LAYER-19: set_layer_visible returns affected_count == 1.
+    #[test]
+    fn set_layer_visible_affected_count() {
+        let mut doc = make_two_layer_doc();
+        let (_, _, n) = apply_set_layer_visible(&mut doc, 0, false).unwrap();
+        assert_eq!(n, 1, "set_layer_visible must report 1 structural unit affected");
     }
 }

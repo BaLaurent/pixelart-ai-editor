@@ -18,7 +18,7 @@ pub fn apply_set_palette(
     let inv = Patch::meta(MetaPatch::palette(doc.palette.clone()));
     doc.palette = palette;
     let dir = Patch::meta(MetaPatch::palette(doc.palette.clone()));
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 // ─── SetColorIndex ─────────────────────────────────────────────────────────
@@ -51,7 +51,7 @@ pub fn apply_set_color_index(
     let inv = Patch::meta(MetaPatch::palette(doc.palette.clone()));
     doc.palette.colors[idx] = rgba;
     let dir = Patch::meta(MetaPatch::palette(doc.palette.clone()));
-    Ok((inv, dir, 0))
+    Ok((inv, dir, 1))
 }
 
 // ─── RemapPalette ──────────────────────────────────────────────────────────
@@ -323,4 +323,26 @@ mod tests {
             Err(CoreError::InvalidParams(_))
         ));
     }
+    // TC-PAL-08: apply_set_palette returns affected == 1.
+    #[test]
+    fn set_palette_affected_count() {
+        let mut doc = make_rgba_doc();
+        let new_pal = Palette {
+            id: Uuid::new_v4(),
+            name: "cnt".into(),
+            indexed: false,
+            colors: vec![],
+        };
+        let (_, _, n) = apply_set_palette(&mut doc, new_pal).unwrap();
+        assert_eq!(n, 1, "apply_set_palette must report 1 structural unit affected");
+    }
+
+    // TC-PAL-09: apply_set_color_index returns affected == 1.
+    #[test]
+    fn set_color_index_affected_count() {
+        let mut doc = make_rgba_doc();
+        let (_, _, n) = apply_set_color_index(&mut doc, 0, Color::Rgba(10, 20, 30, 255)).unwrap();
+        assert_eq!(n, 1, "apply_set_color_index must report 1 structural unit affected");
+    }
+
 }

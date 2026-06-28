@@ -82,6 +82,50 @@ fn undo_redo_reverts_and_reapplies() {
     );
 }
 
+/// Verify a metadata command reports a non-zero `affected` count, and that the
+/// same count is reported consistently across do / undo / redo (the core
+/// guarantee of the "affected = units affected" semantics).
+#[test]
+fn metadata_command_affected_is_consistent_across_do_undo_redo() {
+    let settings = Settings::default();
+    let (_engine, sink, _updates) =
+        start_engine_blank(8, 8, ColorMode::Rgba, None, settings.history_limit);
+
+    // Do: a pure-metadata command must report 1 affected unit (not 0).
+    let do_receipt = sink
+        .submit(
+            Actor::Human,
+            Command::NewLayer {
+                name: Some("Meta".into()),
+                above: None,
+            },
+            None,
+        )
+        .expect("new_layer must succeed");
+    assert_eq!(
+        do_receipt.affected, 1,
+        "metadata command must report 1 affected unit on do, not 0"
+    );
+
+    // Undo must report the same count, not 0 (was the misleading-signal bug).
+    let undo_receipt = sink
+        .submit(Actor::Human, Command::Undo, None)
+        .expect("undo must succeed");
+    assert_eq!(
+        undo_receipt.affected, 1,
+        "undo of a metadata command must report the same affected count"
+    );
+
+    // Redo must also report the same count.
+    let redo_receipt = sink
+        .submit(Actor::Human, Command::Redo, None)
+        .expect("redo must succeed");
+    assert_eq!(
+        redo_receipt.affected, 1,
+        "redo of a metadata command must report the same affected count"
+    );
+}
+
 /// Verify layer commands affect layer count.
 #[test]
 fn new_layer_and_delete_layer_change_count() {

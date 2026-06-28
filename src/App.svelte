@@ -30,6 +30,7 @@
   // --- IPC -------------------------------------------------------------------
   import { submitCommand, getServerStatus, getMcpToken, setMcpToken, regenerateMcpToken, settingsGet, settingsSet, panicStop, ackPrivacy, mcpSetEnabled, consentGrant, consentDeny, consentRevoke, consentEscalate, auditQuery, exportImage, importPalette, exportPalette, newDocument, openDocument, saveDocument, saveDocumentAs, importPng } from '$lib/ipc/commands.js';
   import { registerEventListeners, refreshDocument, loadAllCels } from '$lib/ipc/events.js';
+  import { pickOpenDocumentPath, pickSaveDocumentPath, pickImportPngPath, pickExportImagePath, pickImportPalettePath, pickExportPalettePath } from '$lib/ipc/dialogs.js';
 
   // --- Renderer ---------------------------------------------------------------
   import { Renderer, DEFAULT_ONION_PARAMS, fitView, renderOverlay } from '$lib/render/index.js';
@@ -89,6 +90,10 @@
 
   let canvas = $state<HTMLCanvasElement | undefined>(undefined);
   let renderer = $state<Renderer | undefined>(undefined);
+  /** Identity+size the renderer is currently mounted for; remount when it changes. */
+  let mountedKey: string | undefined;
+  /** Guards against overlapping renderer re-mounts triggered by the effect below. */
+  let remounting = false;
   let unlisten: (() => void) | undefined;
 
   // Cursor-overlay canvas: a transparent sibling stacked above the renderer,
@@ -187,23 +192,39 @@
    */
   async function initRenderer(): Promise<void> {
     if (!canvas || !doc.info) return;
-    renderer?.dispose();
-    renderer = Renderer.mount(canvas, { docWidth: doc.info.width, docHeight: doc.info.height });
+    // Coalesce concurrent (re)mounts: a frontend reload and the backend-change
+    // effect below can both fire for a single document swap. The first call wins
+    // and sets mountedKey synchronously; the second sees the guard (or matching
+    // key) and bails, so the renderer is mounted exactly once.
+    if (remounting) return;
+    remounting = true;
+    try {
+      renderer?.dispose();
+      renderer = Renderer.mount(canvas, { docWidth: doc.info.width, docHeight: doc.info.height });
+      mountedKey = `${doc.info.id}:${doc.info.width}:${doc.info.height}`;
 
-    syncCanvasSize();
+      syncCanvasSize();
 
-    const fit = fitView(doc.info.width, doc.info.height, canvas.clientWidth, canvas.clientHeight);
-    view.zoom = fit.zoom;
-    view.panX = fit.panX;
-    view.panY = fit.panY;
+      const fit = fitView(doc.info.width, doc.info.height, canvas.clientWidth, canvas.clientHeight);
+      view.zoom = fit.zoom;
+      view.panX = fit.panX;
+      view.panY = fit.panY;
 
-    await loadAllCels();
-    uploadAllCels();
+      await loadAllCels();
+      uploadAllCels();
 
-    renderer.setLayers(doc.layers);
-    renderer.setActiveFrame(doc.info.active_frame);
-    renderer.setOnion(onionParams(view.onion));
-    renderer.render();
+      renderer.setLayers(doc.layers);
+      renderer.setActiveFrame(doc.info.active_frame);
+      renderer.setOnion(onionParams(view.onion));
+      renderer.render();
+    } finally {
+      remounting = false;
+    }
+    // A doc swap that arrived mid-remount was skipped by the guard; reconcile to
+    // the latest document now that the in-flight mount has settled.
+    if (doc.info && `${doc.info.id}:${doc.info.width}:${doc.info.height}` !== mountedKey) {
+      await initRenderer();
+    }
   }
 
   /**
@@ -231,6 +252,19 @@
   // ---------------------------------------------------------------------------
   // Reactive effects: keep the renderer in sync with the stores.
   // ---------------------------------------------------------------------------
+
+  // The backend can replace the document out from under us — e.g. an MCP-driven
+  // new_document that changes the canvas size. The doc-updated handler only
+  // refreshes metadata + cels; the WebGL renderer is built for fixed dimensions
+  // at mount and has no resize path, so a size/identity change must trigger a
+  // remount or the canvas composites nothing into stale-sized textures.
+  $effect(() => {
+    const info = doc.info;
+    if (!renderer || !info) return;
+    const key = `${info.id}:${info.width}:${info.height}`;
+    if (key === mountedKey) return;
+    void initRenderer();
+  });
 
   $effect(() => {
     if (!renderer) return;
@@ -648,20 +682,14 @@
   }
 
   // PalettePanel file intents (import/export palette)
-  function onFileIntent(intent: FileIntent): void {
-    // Phase 4 gap: Tauri plugin-dialog is not installed; file path would come
-    // from a native dialog.  Wire the IPC call with a placeholder path for now.
-    // Phase 5: replace with `open()`/`save()` from @tauri-apps/plugin-dialog.
-    const path = window.prompt(
-      intent.kind === 'import_palette'
-        ? `Import palette (${intent.format}) — enter file path:`
-        : `Export palette (${intent.format}) — enter file path:`,
-      '',
-    );
-    if (!path) return;
+  async function onFileIntent(intent: FileIntent): Promise<void> {
     if (intent.kind === 'import_palette') {
+      const path = await pickImportPalettePath(intent.format);
+      if (!path) return;
       importPalette(intent.format, path).catch(console.error);
     } else {
+      const path = await pickExportPalettePath(intent.format, doc.info?.name ?? 'palette');
+      if (!path) return;
       exportPalette(intent.format, path).catch(console.error);
     }
   }
@@ -778,24 +806,24 @@
     newDocument(width, height, mode).then(reloadDocument).catch(console.error);
   }
 
-  function fileOpen(): void {
-    const path = window.prompt('Open document — enter file path:', '');
+  async function fileOpen(): Promise<void> {
+    const path = await pickOpenDocumentPath();
     if (!path) return;
     openDocument(path).then(reloadDocument).catch(console.error);
   }
   function fileSave():   void { saveDocument().catch(console.error); }
-  function fileSaveAs(): void {
-    const path = window.prompt('Save As — enter file path:', '');
+  async function fileSaveAs(): Promise<void> {
+    const path = await pickSaveDocumentPath(doc.info?.name ?? 'untitled');
     if (!path) return;
     saveDocumentAs(path).catch(console.error);
   }
-  function fileImportPng(): void {
-    const path = window.prompt('Import PNG — enter file path:', '');
+  async function fileImportPng(): Promise<void> {
+    const path = await pickImportPngPath();
     if (!path) return;
     importPng(path).then(reloadDocument).catch(console.error);
   }
-  function fileExportPng(): void {
-    const path = window.prompt('Export PNG — enter file path:', '');
+  async function fileExportPng(): Promise<void> {
+    const path = await pickExportImagePath('png', doc.info?.name ?? 'export');
     if (!path) return;
     exportImage({ path, format: 'png' }).catch(console.error);
   }

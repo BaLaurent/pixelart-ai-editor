@@ -485,6 +485,7 @@ fn commit(
         patch_inverse,
         patch_direct,
         revision: new_rev,
+        affected,
         ts: Utc::now(),
     };
     let history_id = entry.id;
@@ -506,7 +507,7 @@ fn apply_undo(
 ) -> Result<Receipt, CoreError> {
     let entry = history.undo_global(doc, editor)?;
     let new_rev = revision.fetch_add(1, Ordering::SeqCst) + 1;
-    let affected = entry.patch_inverse.affected_count();
+    let affected = entry.affected;
     Ok(Receipt {
         revision: new_rev,
         affected,
@@ -522,7 +523,7 @@ fn apply_redo(
 ) -> Result<Receipt, CoreError> {
     let entry = history.redo(doc, editor)?;
     let new_rev = revision.fetch_add(1, Ordering::SeqCst) + 1;
-    let affected = entry.patch_direct.affected_count();
+    let affected = entry.affected;
     Ok(Receipt {
         revision: new_rev,
         affected,

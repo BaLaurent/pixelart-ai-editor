@@ -479,6 +479,25 @@ pub fn apply_clear_layer_raw(
 
 // ─── get_pixels (composited read) ────────────────────────────────────────
 
+/// Follow `linked_cel_id` to the ultimate pixel buffer (cycle-safe, max 100
+/// hops).  Returns the authoritative cel's `&PixelBuffer`.  Falls back to
+/// `&cel.buffer` on a dangling link or a cycle that exceeds the hop limit.
+fn resolve_cel_buffer<'a>(doc: &'a Document, cel: &'a Cel) -> &'a PixelBuffer {
+    let mut current = cel;
+    let mut steps = 0u32;
+    while let Some(linked_id) = current.linked_cel_id {
+        if steps > 100 {
+            break;
+        }
+        steps += 1;
+        match doc.cels.iter().find(|c| c.id == linked_id) {
+            Some(linked) => current = linked,
+            None => break,
+        }
+    }
+    &current.buffer
+}
+
 /// Read a rectangular region of the composited canvas (all visible layers).
 ///
 /// **RGBA mode:** alpha-over compositing from lowest to highest z_order.
@@ -536,7 +555,7 @@ pub fn get_pixels_from_doc(
                 {
                     for py in y..y + h {
                         for px in x..x + w {
-                            if let Some(src) = cel.buffer.get(px, py) {
+                            if let Some(src) = resolve_cel_buffer(doc, cel).get(px, py) {
                                 let idx = ((py - y) * w + (px - x)) as usize;
                                 composite[idx] = alpha_over(composite[idx], src);
                             }
@@ -567,7 +586,7 @@ pub fn get_pixels_from_doc(
                         for px in x..x + w {
                             let idx = ((py - y) * w + (px - x)) as usize;
                             if result[idx].is_none() {
-                                if let Some(raw) = cel.buffer.get(px, py) {
+                                if let Some(raw) = resolve_cel_buffer(doc, cel).get(px, py) {
                                     result[idx] = Some(raw_to_color(raw, ColorMode::Indexed));
                                 }
                             }
@@ -981,6 +1000,58 @@ mod tests {
             pixels0,
             vec![Color::Rgba(255, 0, 0, 255)],
             "frame 0 should still be red"
+        );
+    }
+
+    // TC-PIX-15: get_pixels follows linked_cel_id (linked cel reads source buffer).
+    #[test]
+    fn get_pixels_follows_link() {
+        use crate::ops::anim::apply_link_cel;
+        use drawkov_model::{Cel, Frame};
+        use uuid::Uuid;
+
+        // Build a 2-frame, 1-layer RGBA doc (frame 0 = active, frame 1 = link target).
+        let mut doc = make_rgba_doc(4, 4);
+        let frame1 = Frame { id: Uuid::new_v4(), index: 1, duration_ms: 100 };
+        let frame1_id = frame1.id;
+        let layer_id = doc.layers[0].id;
+        doc.frames.push(frame1);
+        doc.cels.push(Cel {
+            id: Uuid::new_v4(),
+            frame_id: frame1_id,
+            layer_id,
+            linked_cel_id: None,
+            buffer: PixelBuffer::new(4, 4),
+        });
+
+        // Before any linking: unlinked empty cel at frame 1 must read transparent.
+        let pre_link = get_pixels_from_doc(&doc, Some(1), 1, 1, 1, 1).unwrap();
+        assert_eq!(
+            pre_link,
+            vec![Color::Rgba(0, 0, 0, 0)],
+            "unlinked empty cel must be transparent (no-link path)"
+        );
+
+        // Write a distinctive pixel into frame 0 at (1, 1).
+        apply_draw_pixel_raw(
+            &mut doc,
+            None,
+            0,
+            Coord { x: 1, y: 1 },
+            Color::Rgba(77, 88, 99, 255),
+        )
+        .unwrap();
+
+        // Link frame 1 → frame 0 on layer 0.
+        // apply_link_cel clears frame 1's buffer and sets its linked_cel_id = frame 0 cel id.
+        apply_link_cel(&mut doc, 1, 0, 0).unwrap();
+
+        // Reading frame 1 must resolve through the link and return the source pixel.
+        let pixels = get_pixels_from_doc(&doc, Some(1), 1, 1, 1, 1).unwrap();
+        assert_eq!(
+            pixels,
+            vec![Color::Rgba(77, 88, 99, 255)],
+            "linked cel must return source buffer pixel, not empty/transparent"
         );
     }
 }
