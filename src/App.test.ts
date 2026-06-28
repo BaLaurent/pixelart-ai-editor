@@ -518,6 +518,27 @@ describe('Selection move + paste', () => {
     expect(emitted('clear_selection').length).toBeGreaterThanOrEqual(1);
     expect(emitted('move_selection')).toHaveLength(0);
   });
+
+  it('a move-tool drag with no selection moves the whole layer', async () => {
+    const { getByTestId } = render(App);
+    await settle();
+    view.zoom = 1;
+    view.panX = 0;
+    view.panY = 0;
+    view.activeTool = 'move';
+    setCel('L1', 0, new Uint8Array(16 * 16 * 4));
+    const canvas = getByTestId('draw-canvas') as HTMLCanvasElement;
+
+    await fireEvent.pointerDown(canvas, { clientX: 5, clientY: 5, buttons: 1, pointerId: 1 });
+    await fireEvent.pointerMove(canvas, { clientX: 8, clientY: 5, buttons: 1, pointerId: 1 });
+    await fireEvent.pointerUp(canvas,   { clientX: 8, clientY: 5, buttons: 0, pointerId: 1 });
+
+    // No selection → the whole 16×16 layer is selected, then moved once.
+    expect(emitted('select_mask').at(-1)?.pixels).toHaveLength(256);
+    const moves = emitted('move_selection');
+    expect(moves).toHaveLength(1);
+    expect(moves[0]).toMatchObject({ dx: 3, dy: 0 });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -620,6 +641,26 @@ describe('Selection transform', () => {
     await fireEvent.pointerUp(canvas,   { clientX: 40, clientY: 40, buttons: 0, pointerId: 1 });
 
     expect(emitted('scale_selection')).toHaveLength(0);
+  });
+
+  it('switching to the transform tool with no selection selects the whole layer', async () => {
+    const { getByRole } = render(App);
+    await settle();
+
+    await fireEvent.click(getByRole('button', { name: 'Transform' }));
+
+    expect(emitted('select_mask').at(-1)?.pixels).toHaveLength(256);
+    expect(selection.active).toBe(true);
+  });
+
+  it('a transform shortcut with no selection flips the whole layer', async () => {
+    render(App);
+    await settle();
+
+    await fireEvent.keyDown(window, { key: 'H', shiftKey: true, bubbles: true });
+
+    expect(emitted('select_mask').at(-1)?.pixels).toHaveLength(256);
+    expect(emitted('transform_selection').at(-1)).toMatchObject({ op: 'flip_h' });
   });
 });
 

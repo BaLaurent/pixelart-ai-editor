@@ -107,6 +107,9 @@
     if (scaleSession) commitScaleSession();
     toolHandlers[view.activeTool].cancel();
     view.activeTool = name;
+    // Transform with no selection targets the whole current layer, so the
+    // handles + size panel reflect it immediately on tool switch.
+    if (name === 'transform' && !selection.active) selectWholeLayer();
     updateLiveStroke();
     updateSelectionPreview();
   }
@@ -669,6 +672,27 @@
     submitCommand({ type: 'clear_selection' }).catch(console.error);
   }
 
+  /**
+   * Select the entire active layer. Used as the implicit target for move /
+   * transform gestures when nothing is selected: a full-canvas mask makes
+   * "no selection" behave as "the whole current layer". Returns false (and does
+   * nothing) when there is no open document.
+   */
+  function selectWholeLayer(): boolean {
+    const info = doc.info;
+    if (!info) return false;
+    const { width: w, height: h } = info;
+    if (w === 0 || h === 0) return false;
+    const mask: Coord[] = [];
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) mask.push({ x, y });
+    }
+    selection.mask = mask;
+    selection.active = true;
+    submitCommand({ type: 'select_mask', layer: info.active_layer ?? null, pixels: mask }).catch(console.error);
+    return true;
+  }
+
   /** Redraw the cursor overlay from the current view / stroke / brush state. */
   function renderOverlayNow(): void {
     if (!overlay) return;
@@ -919,16 +943,18 @@
   }
 
   /**
-   * Move-tool pointer-down: start a drag when the press lands inside the active
-   * selection, otherwise confirm/merge the floating selection (click outside).
+   * Move-tool pointer-down. With no active selection, the whole current layer
+   * becomes the implicit target (select it, then drag). With a selection, a
+   * press inside starts a drag; a press outside confirms/clears it.
    * Starting a drag lifts the content — the source pixels are cleared on the
    * renderer for a live emptied-source preview and their colours captured for
    * the floating ghost. The actual pixels move on release (one undo step).
    */
   function handleMoveDown(e: PointerEvent): void {
     const at = mapPointerToCanvas(e.clientX, e.clientY, toolView());
-    const inside = selection.active && (maskSet?.has(`${at.x},${at.y}`) ?? false);
-    if (!inside) {
+    if (!selection.active) {
+      if (!selectWholeLayer()) return;
+    } else if (!(maskSet?.has(`${at.x},${at.y}`) ?? false)) {
       deselect();
       return;
     }
@@ -1024,7 +1050,8 @@
   /** Apply a flip / rotate to the active selection; commits any pending scale session first. */
   function applyTransformOp(op: TransformOp): void {
     if (scaleSession) commitScaleSession();
-    if (!selection.active || selection.mask.length === 0) return;
+    if (!selection.active && !selectWholeLayer()) return;
+    if (selection.mask.length === 0) return;
     const w = doc.info?.width ?? 0;
     const h = doc.info?.height ?? 0;
     submitCommand(transformSelectionCmd(op)).catch(console.error);
@@ -1048,6 +1075,7 @@
       };
       return;
     }
+    if (!selection.active && !selectWholeLayer()) return;
     const b = selBounds;
     if (!b) return;
     const cel = activeCel();
