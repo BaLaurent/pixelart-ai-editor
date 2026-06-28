@@ -141,7 +141,9 @@ fn read_layers(state: &DrawkovMcp) -> Result<ReadResourceResult, rmcp::ErrorData
 fn read_frames(state: &DrawkovMcp) -> Result<ReadResourceResult, rmcp::ErrorData> {
     let revision = state.doc.revision();
     let frames = state.doc.frames();
-    let json_text = serde_json::json!({ "revision": revision, "frames": frames }).to_string();
+    let tags = state.doc.tags();
+    let json_text =
+        serde_json::json!({ "revision": revision, "frames": frames, "tags": tags }).to_string();
     let meta = revision_meta(revision);
     let contents = vec![ResourceContents::TextResourceContents {
         uri: "canvas://frames".into(),
@@ -179,8 +181,8 @@ fn revision_meta(revision: u64) -> Meta {
 mod tests {
     use super::*;
     use drawkov_model::{
-        AuditEntry, BlendMode, Cel, Color, ColorMode, CoreError, DocInfo, DocRead,
-        Document, Frame, FrameInfo, Layer, LayerInfo, Palette, PaletteInfo, PixelBuffer, Revision,
+        AuditEntry, BlendMode, Cel, Color, ColorMode, CoreError, DocInfo, DocRead, Document, Frame,
+        FrameInfo, Layer, LayerInfo, Palette, PaletteInfo, PixelBuffer, Revision,
     };
     use std::sync::Arc;
     use uuid::Uuid;
@@ -221,6 +223,19 @@ mod tests {
                 indexed: false,
                 colors: vec![],
             }
+        }
+        fn tags(&self) -> Vec<drawkov_model::TagInfo> {
+            vec![]
+        }
+        fn get_pixels_at(
+            &self,
+            _frame: Option<usize>,
+            _x: u32,
+            _y: u32,
+            _w: u32,
+            _h: u32,
+        ) -> Result<Vec<Color>, CoreError> {
+            Ok(vec![])
         }
         fn get_pixels(&self, _x: u32, _y: u32, _w: u32, _h: u32) -> Result<Vec<Color>, CoreError> {
             Ok(vec![])

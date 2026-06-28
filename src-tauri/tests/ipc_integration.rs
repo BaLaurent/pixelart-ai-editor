@@ -21,6 +21,7 @@ fn draw_pixel_increments_revision_and_sets_pixel() {
             Actor::Human,
             Command::DrawPixel {
                 layer: None,
+                frame: None,
                 at: Coord { x: 3, y: 7 },
                 color: Color::Rgba(255, 0, 128, 255),
             },
@@ -49,6 +50,7 @@ fn undo_redo_reverts_and_reapplies() {
         Actor::Human,
         Command::DrawPixel {
             layer: None,
+            frame: None,
             at: Coord { x: 0, y: 0 },
             color: Color::Rgba(1, 2, 3, 255),
         },
@@ -122,6 +124,7 @@ fn ai_panic_rollback_reverts_ai_patches() {
         Actor::Human,
         Command::DrawPixel {
             layer: None,
+            frame: None,
             at: Coord { x: 0, y: 0 },
             color: Color::Rgba(255, 0, 0, 255),
         },
@@ -135,6 +138,7 @@ fn ai_panic_rollback_reverts_ai_patches() {
         Actor::Ai(ai_id.clone()),
         Command::DrawPixel {
             layer: None,
+            frame: None,
             at: Coord { x: 5, y: 5 },
             color: Color::Rgba(0, 255, 0, 255),
         },
@@ -184,6 +188,7 @@ fn update_channel_receives_notification() {
         Actor::Human,
         Command::DrawPixel {
             layer: None,
+            frame: None,
             at: Coord { x: 1, y: 1 },
             color: Color::Rgba(10, 20, 30, 255),
         },
@@ -251,6 +256,7 @@ fn selection_constrains_drawing() {
         Actor::Human,
         Command::DrawLine {
             layer: None,
+            frame: None,
             from: Coord { x: 0, y: 3 },
             to: Coord { x: 15, y: 3 },
             color: Color::Rgba(255, 0, 0, 255),
@@ -297,6 +303,7 @@ fn freeform_mask_constrains_drawing() {
         Actor::Human,
         Command::DrawRect {
             layer: None,
+            frame: None,
             from: Coord { x: 0, y: 0 },
             to: Coord { x: 15, y: 15 },
             color: Color::Rgba(0, 255, 0, 255),
@@ -307,8 +314,14 @@ fn freeform_mask_constrains_drawing() {
     .unwrap();
 
     let snap = engine.snapshot();
-    assert_eq!(snap.get_pixels(4, 4, 1, 1).unwrap(), vec![Color::Rgba(0, 255, 0, 255)]);
-    assert_eq!(snap.get_pixels(5, 4, 1, 1).unwrap(), vec![Color::Rgba(0, 255, 0, 255)]);
+    assert_eq!(
+        snap.get_pixels(4, 4, 1, 1).unwrap(),
+        vec![Color::Rgba(0, 255, 0, 255)]
+    );
+    assert_eq!(
+        snap.get_pixels(5, 4, 1, 1).unwrap(),
+        vec![Color::Rgba(0, 255, 0, 255)]
+    );
     let other = snap.get_pixels(0, 0, 1, 1).unwrap();
     assert!(
         other.is_empty() || other[0] == Color::Rgba(0, 0, 0, 0),
@@ -333,12 +346,14 @@ fn clear_selection_lifts_constraint() {
         None,
     )
     .unwrap();
-    sink.submit(Actor::Human, Command::ClearSelection, None).unwrap();
+    sink.submit(Actor::Human, Command::ClearSelection, None)
+        .unwrap();
 
     sink.submit(
         Actor::Human,
         Command::DrawPixel {
             layer: None,
+            frame: None,
             at: Coord { x: 9, y: 9 },
             color: Color::Rgba(1, 2, 3, 255),
         },
@@ -347,7 +362,10 @@ fn clear_selection_lifts_constraint() {
     .unwrap();
 
     let snap = engine.snapshot();
-    assert_eq!(snap.get_pixels(9, 9, 1, 1).unwrap(), vec![Color::Rgba(1, 2, 3, 255)]);
+    assert_eq!(
+        snap.get_pixels(9, 9, 1, 1).unwrap(),
+        vec![Color::Rgba(1, 2, 3, 255)]
+    );
 }
 
 /// Copy a selection then paste it at a new location.
@@ -361,6 +379,7 @@ fn copy_then_paste_round_trip() {
         Actor::Human,
         Command::DrawPixel {
             layer: None,
+            frame: None,
             at: Coord { x: 1, y: 1 },
             color: Color::Rgba(7, 8, 9, 255),
         },
@@ -380,12 +399,21 @@ fn copy_then_paste_round_trip() {
     sink.submit(Actor::Human, Command::Copy, None).unwrap();
     sink.submit(
         Actor::Human,
-        Command::Paste { at: Some(Coord { x: 10, y: 10 }), layer: None },
+        Command::Paste {
+            at: Some(Coord { x: 10, y: 10 }),
+            layer: None,
+        },
         None,
     )
     .unwrap();
 
     let snap = engine.snapshot();
-    assert_eq!(snap.get_pixels(10, 10, 1, 1).unwrap(), vec![Color::Rgba(7, 8, 9, 255)]);
-    assert_eq!(snap.get_pixels(1, 1, 1, 1).unwrap(), vec![Color::Rgba(7, 8, 9, 255)]);
+    assert_eq!(
+        snap.get_pixels(10, 10, 1, 1).unwrap(),
+        vec![Color::Rgba(7, 8, 9, 255)]
+    );
+    assert_eq!(
+        snap.get_pixels(1, 1, 1, 1).unwrap(),
+        vec![Color::Rgba(7, 8, 9, 255)]
+    );
 }

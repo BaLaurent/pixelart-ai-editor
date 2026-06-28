@@ -105,6 +105,12 @@ async fn e2e_full_mcp_draw_scenario() {
         tools.iter().any(|t| t.name == "draw_pixel"),
         "draw_pixel tool advertised"
     );
+    for t in ["export_png", "export_gif", "export_spritesheet"] {
+        assert!(
+            tools.iter().any(|x| x.name == t),
+            "{t} export tool must be advertised"
+        );
+    }
     client.list_resources().await.expect("list_resources");
 
     // 3. a blacklisted session is blocked by the consent guard.
@@ -187,6 +193,22 @@ async fn e2e_full_mcp_draw_scenario() {
         Some(4),
         "document must have 4 frames after the walk animation"
     );
+    // Bug fix: frame tags are now readable via the canvas://frames resource.
+    let tags = frames_json["tags"]
+        .as_array()
+        .expect("canvas://frames must expose a tags array");
+    assert_eq!(
+        tags.len(),
+        1,
+        "the 'walk' tag must be readable via canvas://frames"
+    );
+    assert_eq!(
+        tags[0]["name"].as_str(),
+        Some("walk"),
+        "tag name round-trips"
+    );
+    assert_eq!(tags[0]["from_frame"].as_u64(), Some(0));
+    assert_eq!(tags[0]["to_frame"].as_u64(), Some(3));
 
     let grid = client.read_resource("canvas://grid").await.expect("grid");
     let grid_text = grid["contents"][0]["text"].as_str().expect("grid text");
@@ -205,6 +227,86 @@ async fn e2e_full_mcp_draw_scenario() {
             .unwrap_or(false),
         "document must have at least one layer"
     );
+
+    // ── Frame-targeted draw + read (no set_active_frame round-trip needed). ──
+    // The active frame is 3 here; draw on frame 0 directly via the `frame` param.
+    let r = client
+        .call_tool(
+            "draw_pixel",
+            json!({"layer":null,"frame":0,"x":7,"y":7,"color":"#abcdefff"}),
+        )
+        .await
+        .expect("frame-targeted draw_pixel");
+    let _ = McpTestClient::assert_revision(&r, rev).unwrap();
+
+    let read_px = |c: &serde_json::Value| -> Option<String> {
+        let text = c["content"][0]["text"].as_str()?;
+        let v: serde_json::Value = serde_json::from_str(text).ok()?;
+        v["pixels"][0].as_str().map(|s| s.to_ascii_lowercase())
+    };
+    let r0 = client
+        .call_tool("get_pixels", json!({"frame":0,"x":7,"y":7,"w":1,"h":1}))
+        .await
+        .expect("get_pixels frame 0");
+    assert_eq!(
+        read_px(&r0).as_deref(),
+        Some("#abcdefff"),
+        "frame-targeted draw must land on frame 0"
+    );
+    let r3 = client
+        .call_tool("get_pixels", json!({"frame":3,"x":7,"y":7,"w":1,"h":1}))
+        .await
+        .expect("get_pixels frame 3");
+    assert_ne!(
+        read_px(&r3).as_deref(),
+        Some("#abcdefff"),
+        "frame 3 must be untouched by a frame-0-targeted draw"
+    );
+
+    // Reading other frames must not move the active frame.
+    let info = client
+        .call_tool("get_canvas_info", serde_json::json!({}))
+        .await
+        .expect("get_canvas_info");
+    let info_json: serde_json::Value =
+        serde_json::from_str(info["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        info_json["active_frame"].as_u64(),
+        Some(3),
+        "active_frame must be unchanged by frame-targeted draw/read"
+    );
+
+    // ── Export the animation to disk (bug: agents had no usable file export). ──
+    let dir = std::env::temp_dir();
+    let png_path = dir.join(format!("drawkov_e2e_{}.png", std::process::id()));
+    let gif_path = dir.join(format!("drawkov_e2e_{}.gif", std::process::id()));
+    client
+        .call_tool(
+            "export_png",
+            json!({"path": png_path.to_str().unwrap(), "scale": 4}),
+        )
+        .await
+        .expect("export_png");
+    client
+        .call_tool(
+            "export_gif",
+            json!({"path": gif_path.to_str().unwrap(), "fps": 12}),
+        )
+        .await
+        .expect("export_gif");
+    let png = std::fs::read(&png_path).expect("export_png wrote a file");
+    assert_eq!(
+        &png[..8],
+        b"\x89PNG\r\n\x1a\n",
+        "exported file is a real PNG"
+    );
+    let gif = std::fs::read(&gif_path).expect("export_gif wrote a file");
+    assert!(
+        gif.starts_with(b"GIF89a") || gif.starts_with(b"GIF87a"),
+        "exported file is a real GIF"
+    );
+    let _ = std::fs::remove_file(&png_path);
+    let _ = std::fs::remove_file(&gif_path);
 
     // 7. audit recorded tool calls + resource reads.
     {
@@ -235,5 +337,8 @@ async fn e2e_full_mcp_draw_scenario() {
             json!({"layer":null,"at":{"x":0,"y":0},"color":"#ffffffff"}),
         )
         .await;
-    assert!(after_deny.is_err(), "action after blacklist must be blocked");
+    assert!(
+        after_deny.is_err(),
+        "action after blacklist must be blocked"
+    );
 }

@@ -273,6 +273,7 @@ pub(crate) fn write_raw_pixels_on_layer(
 pub fn apply_draw_pixel_raw(
     doc: &mut Document,
     layer: Option<usize>,
+    frame: usize,
     at: Coord,
     color: Color,
 ) -> Result<(PixelPatch, PixelPatch, u64), CoreError> {
@@ -281,7 +282,7 @@ pub fn apply_draw_pixel_raw(
     validate::validate_color_for_mode(color, doc.color_mode)?;
     validate::validate_layer_unlocked(layer_idx, doc)?;
 
-    let frame_idx = doc.active_frame;
+    let frame_idx = frame;
     let new_raw = color_to_raw(color, doc.color_mode)?;
     let old_raw = read_pixel_raw(doc, layer_idx, frame_idx, at.x, at.y);
 
@@ -311,6 +312,7 @@ pub fn apply_draw_pixel_raw(
 pub fn apply_set_pixels_raw(
     doc: &mut Document,
     layer: Option<usize>,
+    frame: usize,
     pixels: Vec<PixelEntry>,
 ) -> Result<(PixelPatch, PixelPatch, u64), CoreError> {
     // ── 1. Batch size ────────────────────────────────────────────────────
@@ -322,7 +324,7 @@ pub fn apply_set_pixels_raw(
     }
 
     let layer_idx = validate::resolve_layer(layer, doc);
-    let frame_idx = doc.active_frame;
+    let frame_idx = frame;
     let mode = doc.color_mode; // captured before the mutable borrow in step 5
 
     // ── 2. Layer check (once for the whole batch) ────────────────────────
@@ -375,13 +377,14 @@ pub fn apply_set_pixels_raw(
 pub fn apply_erase_raw(
     doc: &mut Document,
     layer: Option<usize>,
+    frame: usize,
     at: Coord,
 ) -> Result<(PixelPatch, PixelPatch, u64), CoreError> {
     let layer_idx = validate::resolve_layer(layer, doc);
     validate::validate_coord(at.x, at.y, doc)?;
     validate::validate_layer_unlocked(layer_idx, doc)?;
 
-    let frame_idx = doc.active_frame;
+    let frame_idx = frame;
     let old_raw = read_pixel_raw(doc, layer_idx, frame_idx, at.x, at.y);
 
     // Write transparent (erase) — create cel if needed.
@@ -410,10 +413,11 @@ pub fn apply_erase_raw(
 pub fn apply_clear_layer_raw(
     doc: &mut Document,
     layer: usize,
+    frame: usize,
 ) -> Result<(PixelPatch, PixelPatch, u64), CoreError> {
     validate::validate_layer_unlocked(layer, doc)?;
 
-    let frame_idx = doc.active_frame;
+    let frame_idx = frame;
     let frame_id = doc
         .frames
         .get(frame_idx)
@@ -485,6 +489,7 @@ pub fn apply_clear_layer_raw(
 /// reads outside the canvas return `CoreError::InvalidParams`.
 pub fn get_pixels_from_doc(
     doc: &Document,
+    frame: Option<usize>,
     x: u32,
     y: u32,
     w: u32,
@@ -501,7 +506,7 @@ pub fn get_pixels_from_doc(
     }
 
     let n = (w * h) as usize;
-    let frame_idx = doc.active_frame;
+    let frame_idx = frame.unwrap_or(doc.active_frame);
     let frame_id = doc
         .frames
         .get(frame_idx)
@@ -667,6 +672,7 @@ mod tests {
         let err = apply_draw_pixel_raw(
             &mut doc,
             None,
+            0,
             Coord { x: 4, y: 0 },
             Color::Rgba(255, 0, 0, 255),
         );
@@ -680,6 +686,7 @@ mod tests {
         let err = apply_draw_pixel_raw(
             &mut doc,
             None,
+            0,
             Coord { x: 0, y: 0 },
             Color::Rgba(255, 0, 0, 255),
         );
@@ -700,7 +707,7 @@ mod tests {
                 color: Color::Rgba(0, 255, 0, 255),
             }, // OOB
         ];
-        let err = apply_set_pixels_raw(&mut doc, None, entries);
+        let err = apply_set_pixels_raw(&mut doc, None, 0, entries);
         // Must fail — citing the faulting index.
         assert!(
             matches!(&err, Err(CoreError::InvalidParams(msg)) if msg.contains("entry 1")),
@@ -724,7 +731,7 @@ mod tests {
                 color: Color::Rgba(0, 0, 0, 255),
             })
             .collect();
-        let err = apply_set_pixels_raw(&mut doc, None, entries);
+        let err = apply_set_pixels_raw(&mut doc, None, 0, entries);
         assert!(matches!(err, Err(CoreError::InvalidParams(_))));
     }
 
@@ -736,13 +743,14 @@ mod tests {
         apply_draw_pixel_raw(
             &mut doc,
             None,
+            0,
             Coord { x: 2, y: 2 },
             Color::Rgba(100, 0, 0, 255),
         )
         .unwrap();
         assert_eq!(doc.cels[0].buffer.get(2, 2), Some([100, 0, 0, 255]));
         // Erase it.
-        apply_erase_raw(&mut doc, None, Coord { x: 2, y: 2 }).unwrap();
+        apply_erase_raw(&mut doc, None, 0, Coord { x: 2, y: 2 }).unwrap();
         assert_eq!(doc.cels[0].buffer.get(2, 2), None);
     }
 
@@ -750,7 +758,7 @@ mod tests {
     #[test]
     fn erase_locked_layer() {
         let mut doc = make_locked_doc();
-        let err = apply_erase_raw(&mut doc, None, Coord { x: 0, y: 0 });
+        let err = apply_erase_raw(&mut doc, None, 0, Coord { x: 0, y: 0 });
         assert!(matches!(err, Err(CoreError::LockedLayer)));
     }
 
@@ -762,6 +770,7 @@ mod tests {
         apply_draw_pixel_raw(
             &mut doc,
             None,
+            0,
             Coord { x: 0, y: 0 },
             Color::Rgba(1, 2, 3, 255),
         )
@@ -769,12 +778,13 @@ mod tests {
         apply_draw_pixel_raw(
             &mut doc,
             None,
+            0,
             Coord { x: 1, y: 1 },
             Color::Rgba(4, 5, 6, 255),
         )
         .unwrap();
         // Clear.
-        let (inv, _dir, affected) = apply_clear_layer_raw(&mut doc, 0).unwrap();
+        let (inv, _dir, affected) = apply_clear_layer_raw(&mut doc, 0, 0).unwrap();
         assert_eq!(affected, 2);
         assert_eq!(doc.cels[0].buffer.get(0, 0), None);
         assert_eq!(doc.cels[0].buffer.get(1, 1), None);
@@ -790,7 +800,7 @@ mod tests {
     #[test]
     fn clear_locked_layer() {
         let mut doc = make_locked_doc();
-        let err = apply_clear_layer_raw(&mut doc, 0);
+        let err = apply_clear_layer_raw(&mut doc, 0, 0);
         assert!(matches!(err, Err(CoreError::LockedLayer)));
     }
 
@@ -801,11 +811,12 @@ mod tests {
         apply_draw_pixel_raw(
             &mut doc,
             None,
+            0,
             Coord { x: 1, y: 1 },
             Color::Rgba(10, 20, 30, 255),
         )
         .unwrap();
-        let pixels = get_pixels_from_doc(&doc, 0, 0, 4, 4).unwrap();
+        let pixels = get_pixels_from_doc(&doc, None, 0, 0, 4, 4).unwrap();
         assert_eq!(pixels.len(), 16);
         // Pixel at (1,1) = index 1*4+1 = 5.
         assert!(matches!(pixels[5], Color::Rgba(10, 20, 30, 255)));
@@ -817,7 +828,7 @@ mod tests {
     #[test]
     fn get_pixels_oob() {
         let doc = make_rgba_doc(4, 4);
-        let err = get_pixels_from_doc(&doc, 3, 3, 2, 2);
+        let err = get_pixels_from_doc(&doc, None, 3, 3, 2, 2);
         assert!(matches!(err, Err(CoreError::InvalidParams(_))));
     }
 
@@ -830,7 +841,7 @@ mod tests {
             color: Color::Rgba(0, 0, 0, 255),
         }];
         assert!(matches!(
-            apply_set_pixels_raw(&mut doc, None, entries),
+            apply_set_pixels_raw(&mut doc, None, 0, entries),
             Err(CoreError::LockedLayer)
         ));
     }
@@ -842,6 +853,7 @@ mod tests {
         let (inv, dir, affected) = apply_draw_pixel_raw(
             &mut doc,
             None,
+            0,
             Coord { x: 2, y: 3 },
             Color::Rgba(7, 8, 9, 255),
         )
@@ -849,5 +861,126 @@ mod tests {
         assert_eq!(affected, 1);
         assert_eq!(inv.pixels[0].2, [0u8; 4], "inverse = was transparent");
         assert_eq!(dir.pixels[0].2, [7, 8, 9, 255], "direct = new color");
+    }
+
+    // TC-PIX-13: Frame-targeted write hits target cel, not active frame.
+    #[test]
+    fn frame_targeted_write_hits_correct_cel() {
+        use drawkov_model::{Cel, Frame};
+        use uuid::Uuid;
+        // Build a 2-frame doc with active_frame = 0.
+        let mut doc = make_rgba_doc(4, 4);
+        // Add a second frame.
+        let frame2 = Frame {
+            id: Uuid::new_v4(),
+            index: 1,
+            duration_ms: 100,
+        };
+        let frame2_id = frame2.id;
+        let layer_id = doc.layers[0].id;
+        doc.frames.push(frame2);
+        doc.cels.push(Cel {
+            id: Uuid::new_v4(),
+            frame_id: frame2_id,
+            layer_id,
+            linked_cel_id: None,
+            buffer: PixelBuffer::new(4, 4),
+        });
+        assert_eq!(doc.active_frame, 0, "pre: active_frame must be 0");
+
+        // Write to frame 1 (non-active).
+        apply_draw_pixel_raw(
+            &mut doc,
+            None,
+            1, // target frame 1
+            Coord { x: 0, y: 0 },
+            Color::Rgba(99, 88, 77, 255),
+        )
+        .unwrap();
+
+        // active_frame must NOT have changed.
+        assert_eq!(
+            doc.active_frame, 0,
+            "active_frame must be unchanged after targeted write"
+        );
+
+        // Frame 0 (active) pixel must be empty.
+        let frame0_id = doc.frames[0].id;
+        let cel0 = doc
+            .cels
+            .iter()
+            .find(|c| c.frame_id == frame0_id && c.layer_id == layer_id)
+            .unwrap();
+        assert_eq!(cel0.buffer.get(0, 0), None, "frame 0 must be untouched");
+
+        // Frame 1 pixel must be written.
+        let cel1 = doc
+            .cels
+            .iter()
+            .find(|c| c.frame_id == frame2_id && c.layer_id == layer_id)
+            .unwrap();
+        assert_eq!(
+            cel1.buffer.get(0, 0),
+            Some([99, 88, 77, 255]),
+            "frame 1 must have the pixel"
+        );
+    }
+
+    // TC-PIX-14: get_pixels_at reads non-active frame without mutating active_frame.
+    #[test]
+    fn get_pixels_at_reads_non_active_frame() {
+        use drawkov_model::{Cel, Frame};
+        use uuid::Uuid;
+        let mut doc = make_rgba_doc(4, 4);
+        // Write red pixel to frame 0 (active).
+        apply_draw_pixel_raw(
+            &mut doc,
+            None,
+            0,
+            Coord { x: 0, y: 0 },
+            Color::Rgba(255, 0, 0, 255),
+        )
+        .unwrap();
+
+        // Add frame 1 with a green pixel.
+        let frame2 = Frame {
+            id: Uuid::new_v4(),
+            index: 1,
+            duration_ms: 100,
+        };
+        let frame2_id = frame2.id;
+        let layer_id = doc.layers[0].id;
+        doc.frames.push(frame2);
+        let mut buf2 = PixelBuffer::new(4, 4);
+        buf2.set(0, 0, [0, 255, 0, 255]);
+        doc.cels.push(Cel {
+            id: Uuid::new_v4(),
+            frame_id: frame2_id,
+            layer_id,
+            linked_cel_id: None,
+            buffer: buf2,
+        });
+
+        // Reading frame 1 returns the green pixel.
+        let pixels = get_pixels_from_doc(&doc, Some(1), 0, 0, 1, 1).unwrap();
+        assert_eq!(
+            pixels,
+            vec![Color::Rgba(0, 255, 0, 255)],
+            "should read frame 1 green"
+        );
+
+        // active_frame unchanged.
+        assert_eq!(
+            doc.active_frame, 0,
+            "active_frame must not change after get_pixels_from_doc"
+        );
+
+        // Reading frame 0 (via None) still gets the red pixel.
+        let pixels0 = get_pixels_from_doc(&doc, None, 0, 0, 1, 1).unwrap();
+        assert_eq!(
+            pixels0,
+            vec![Color::Rgba(255, 0, 0, 255)],
+            "frame 0 should still be red"
+        );
     }
 }

@@ -79,26 +79,31 @@ pub fn macro_draw_cross() -> MacroDef {
         commands: vec![
             Command::DrawPixel {
                 layer: None,
+                frame: None,
                 at: Coord { x: 8, y: 7 },
                 color: Color::Rgba(255, 0, 0, 255),
             },
             Command::DrawPixel {
                 layer: None,
+                frame: None,
                 at: Coord { x: 7, y: 8 },
                 color: Color::Rgba(255, 0, 0, 255),
             },
             Command::DrawPixel {
                 layer: None,
+                frame: None,
                 at: Coord { x: 8, y: 8 },
                 color: Color::Rgba(255, 0, 0, 255),
             },
             Command::DrawPixel {
                 layer: None,
+                frame: None,
                 at: Coord { x: 9, y: 8 },
                 color: Color::Rgba(255, 0, 0, 255),
             },
             Command::DrawPixel {
                 layer: None,
+                frame: None,
                 at: Coord { x: 8, y: 9 },
                 color: Color::Rgba(255, 0, 0, 255),
             },

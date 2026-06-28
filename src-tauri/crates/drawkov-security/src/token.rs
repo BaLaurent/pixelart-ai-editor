@@ -112,8 +112,7 @@ fn random_encoded() -> Result<String, getrandom::Error> {
 /// spaces or control characters, so the value is always a legal HTTP header value.
 pub fn is_valid_token(value: &str) -> bool {
     let len = value.len();
-    len >= MIN_TOKEN_LEN
-        && len <= MAX_TOKEN_LEN
+    (MIN_TOKEN_LEN..=MAX_TOKEN_LEN).contains(&len)
         && value.bytes().all(|b| (0x21..=0x7e).contains(&b))
 }
 

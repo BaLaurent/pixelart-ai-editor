@@ -32,6 +32,7 @@
 
 pub mod blend;
 pub mod composite;
+pub mod export;
 pub mod grid;
 pub mod onion;
 pub mod preview;
@@ -39,6 +40,7 @@ pub mod sheet;
 
 pub use blend::{blend_channel, composite_pixel};
 pub use composite::composite_frame;
+pub use export::{gif_bytes, png_bytes, spritesheet_png_bytes};
 pub use grid::{grid_text, GridWindow};
 pub use onion::{apply_onion, OnionOpts};
 pub use preview::preview_png;

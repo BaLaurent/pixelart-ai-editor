@@ -6,6 +6,7 @@
 
 pub mod anim;
 pub mod draw;
+pub mod export;
 pub mod macro_tools;
 pub mod palette;
 pub mod structure;

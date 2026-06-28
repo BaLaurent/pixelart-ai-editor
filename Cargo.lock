@@ -1155,6 +1155,7 @@ name = "drawkov-render"
 version = "0.1.0"
 dependencies = [
  "drawkov-model",
+ "gif",
  "image 0.25.10",
  "uuid",
 ]

@@ -938,6 +938,7 @@
       <PalettePanel
         palette={safePalette}
         colorMode={doc.info?.color_mode ?? 'rgba'}
+        activeColor={view.activeColor}
         {onCommand}
         {onFileIntent}
         onColorPick={(color) => { view.activeColor = color; }}

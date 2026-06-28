@@ -120,10 +120,7 @@ pub fn write_aseprite<W: Write>(doc: &Document, mut w: W) -> Result<(), InteropE
                                 None => {
                                     let raw = buffer_to_raw_bytes(&src.buffer, doc.color_mode);
                                     chunks.push(compressed_cel_chunk(
-                                        li,
-                                        doc.width,
-                                        doc.height,
-                                        &raw,
+                                        li, doc.width, doc.height, &raw,
                                     )?);
                                 }
                             }

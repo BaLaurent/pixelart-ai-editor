@@ -89,6 +89,21 @@ impl DocRead for AppDocRead {
         self.0.load().engine.snapshot().get_pixels(x, y, w, h)
     }
 
+    fn get_pixels_at(
+        &self,
+        frame: Option<usize>,
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+    ) -> Result<Vec<Color>, CoreError> {
+        self.0
+            .load()
+            .engine
+            .snapshot()
+            .get_pixels_at(frame, x, y, w, h)
+    }
+
     /// Owned snapshot of the live document via the engine snapshot.
     ///
     /// `Engine::snapshot()` returns a `DocSnapshot` backed by an owned clone,

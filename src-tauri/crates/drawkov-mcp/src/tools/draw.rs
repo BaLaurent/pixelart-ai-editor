@@ -35,6 +35,9 @@ pub struct NewDocumentParams {
 pub struct DrawPixelParams {
     /// Target layer index; omit for the active layer.
     pub layer: Option<usize>,
+    /// Target frame index; defaults to the active frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<usize>,
     pub x: u32,
     pub y: u32,
     /// Color string: "#rrggbbaa" (RGBA) or decimal index (indexed).
@@ -44,6 +47,9 @@ pub struct DrawPixelParams {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct DrawLineParams {
     pub layer: Option<usize>,
+    /// Target frame index; defaults to the active frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<usize>,
     pub from_x: u32,
     pub from_y: u32,
     pub to_x: u32,
@@ -54,6 +60,9 @@ pub struct DrawLineParams {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct DrawRectParams {
     pub layer: Option<usize>,
+    /// Target frame index; defaults to the active frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<usize>,
     pub from_x: u32,
     pub from_y: u32,
     pub to_x: u32,
@@ -65,6 +74,9 @@ pub struct DrawRectParams {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct DrawEllipseParams {
     pub layer: Option<usize>,
+    /// Target frame index; defaults to the active frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<usize>,
     pub center_x: u32,
     pub center_y: u32,
     pub rx: u32,
@@ -82,6 +94,9 @@ pub struct PointParam {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct DrawCurveParams {
     pub layer: Option<usize>,
+    /// Target frame index; defaults to the active frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<usize>,
     /// At least two control points.
     pub points: Vec<PointParam>,
     pub color: String,
@@ -90,6 +105,9 @@ pub struct DrawCurveParams {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct FillBucketParams {
     pub layer: Option<usize>,
+    /// Target frame index; defaults to the active frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<usize>,
     pub x: u32,
     pub y: u32,
     pub color: String,
@@ -98,6 +116,9 @@ pub struct FillBucketParams {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct EraseParams {
     pub layer: Option<usize>,
+    /// Target frame index; defaults to the active frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<usize>,
     pub x: u32,
     pub y: u32,
 }
@@ -105,6 +126,9 @@ pub struct EraseParams {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ClearLayerParams {
     pub layer: usize,
+    /// Target frame index; defaults to the active frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<usize>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -117,6 +141,9 @@ pub struct PixelEntryParam {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct SetPixelsParams {
     pub layer: Option<usize>,
+    /// Target frame index; defaults to the active frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<usize>,
     /// Up to 100 000 pixel entries.
     pub pixels: Vec<PixelEntryParam>,
     /// Optional optimistic-concurrency revision guard.
@@ -125,6 +152,9 @@ pub struct SetPixelsParams {
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct GetPixelsParams {
+    /// Target frame index; defaults to the active frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<usize>,
     pub x: u32,
     pub y: u32,
     pub w: u32,
@@ -216,6 +246,7 @@ impl DrawkovMcp {
         let color = parse_color_for(&*self.doc, &p.color)?;
         let cmd = Command::DrawPixel {
             layer: p.layer,
+            frame: p.frame,
             at: Coord { x: p.x, y: p.y },
             color,
         };
@@ -247,6 +278,7 @@ impl DrawkovMcp {
         let color = parse_color_for(&*self.doc, &p.color)?;
         let cmd = Command::DrawLine {
             layer: p.layer,
+            frame: p.frame,
             from: Coord {
                 x: p.from_x,
                 y: p.from_y,
@@ -285,6 +317,7 @@ impl DrawkovMcp {
         let color = parse_color_for(&*self.doc, &p.color)?;
         let cmd = Command::DrawRect {
             layer: p.layer,
+            frame: p.frame,
             from: Coord {
                 x: p.from_x,
                 y: p.from_y,
@@ -324,6 +357,7 @@ impl DrawkovMcp {
         let color = parse_color_for(&*self.doc, &p.color)?;
         let cmd = Command::DrawEllipse {
             layer: p.layer,
+            frame: p.frame,
             center: Coord {
                 x: p.center_x,
                 y: p.center_y,
@@ -372,6 +406,7 @@ impl DrawkovMcp {
             .collect();
         let cmd = Command::DrawCurve {
             layer: p.layer,
+            frame: p.frame,
             points,
             color,
         };
@@ -403,6 +438,7 @@ impl DrawkovMcp {
         let color = parse_color_for(&*self.doc, &p.color)?;
         let cmd = Command::FillBucket {
             layer: p.layer,
+            frame: p.frame,
             at: Coord { x: p.x, y: p.y },
             color,
         };
@@ -430,6 +466,7 @@ impl DrawkovMcp {
         );
         let cmd = Command::Erase {
             layer: p.layer,
+            frame: p.frame,
             at: Coord { x: p.x, y: p.y },
         };
         let receipt = self
@@ -454,7 +491,10 @@ impl DrawkovMcp {
             "clear_layer",
             serde_json::to_value(p).unwrap_or_default(),
         );
-        let cmd = Command::ClearLayer { layer: p.layer };
+        let cmd = Command::ClearLayer {
+            layer: p.layer,
+            frame: p.frame,
+        };
         let receipt = self
             .sink
             .submit(Actor::Ai(client_id), cmd, None)
@@ -491,6 +531,7 @@ impl DrawkovMcp {
         }
         let cmd = Command::SetPixels {
             layer: p.layer,
+            frame: p.frame,
             pixels: entries,
         };
         let receipt = self
@@ -520,7 +561,7 @@ impl DrawkovMcp {
         );
         let colors = self
             .doc
-            .get_pixels(p.x, p.y, p.w, p.h)
+            .get_pixels_at(p.frame, p.x, p.y, p.w, p.h)
             .map_err(|e| core_to_mcp(&e))?;
         let color_strings: Vec<String> = colors
             .iter()
@@ -601,6 +642,7 @@ mod tests {
         let color = Color::parse_wire("#ff0000ff").unwrap();
         let cmd = Command::DrawPixel {
             layer: None,
+            frame: None,
             at: Coord { x: 3, y: 7 },
             color,
         };
@@ -610,6 +652,7 @@ mod tests {
                 at,
                 color: Color::Rgba(255, 0, 0, 255),
                 layer: None,
+                frame: None,
             } => {
                 assert_eq!(at.x, 3);
                 assert_eq!(at.y, 7);
@@ -653,6 +696,7 @@ mod tests {
         ];
         let cmd = Command::SetPixels {
             layer: None,
+            frame: None,
             pixels: entries,
         };
         sink.submit(Actor::Ai("t".into()), cmd, None).unwrap();
@@ -660,6 +704,7 @@ mod tests {
             Command::SetPixels {
                 pixels,
                 layer: None,
+                frame: None,
             } => assert_eq!(pixels.len(), 2),
             other => panic!("wrong: {other:?}"),
         }
@@ -670,6 +715,7 @@ mod tests {
         let sink = RecordingSink::new();
         let cmd = Command::SetPixels {
             layer: None,
+            frame: None,
             pixels: vec![],
         };
         sink.submit(Actor::Ai("t".into()), cmd, Some(42)).unwrap();

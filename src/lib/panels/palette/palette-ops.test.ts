@@ -7,6 +7,7 @@ import {
   buildSetColorIndexCmd,
   buildRemapPaletteCmd,
   buildFileIntent,
+  generatePiecewiseGradient,
 } from './palette-ops';
 
 // ---------------------------------------------------------------------------
@@ -207,5 +208,104 @@ describe('buildFileIntent', () => {
       expect(intent.kind).toBe('export_palette');
       expect(intent.format).toBe(format);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// generatePiecewiseGradient
+// ---------------------------------------------------------------------------
+
+describe('generatePiecewiseGradient', () => {
+  const BLACK: [number, number, number, number] = [0, 0, 0, 255];
+  const WHITE: [number, number, number, number] = [255, 255, 255, 255];
+  const RED:   [number, number, number, number] = [255, 0, 0, 255];
+  const BLUE:  [number, number, number, number] = [0, 0, 255, 255];
+
+  it('returns empty array when fewer than 2 stops given', () => {
+    expect(generatePiecewiseGradient([], 4)).toEqual([]);
+    expect(generatePiecewiseGradient([BLACK], 4)).toEqual([]);
+  });
+
+  it('returns empty array when count is 0', () => {
+    expect(generatePiecewiseGradient([BLACK, WHITE], 0)).toEqual([]);
+  });
+
+  it('2-stop gradient: first entry equals stop A, last entry equals stop B', () => {
+    const result = generatePiecewiseGradient([BLACK, WHITE], 5);
+    expect(result[0]).toEqual(BLACK);
+    expect(result[4]).toEqual(WHITE);
+    expect(result).toHaveLength(5);
+  });
+
+  it('2-stop gradient: mid entry is the correct interpolated midpoint', () => {
+    // BLACK=[0,0,0,255] → WHITE=[255,255,255,255], count=5, mid index=2 => t=0.5
+    const result = generatePiecewiseGradient([BLACK, WHITE], 5);
+    expect(result[2]).toEqual([128, 128, 128, 255]);
+  });
+
+  it('2-stop gradient with count=1: single entry equals stop A (t=0)', () => {
+    const result = generatePiecewiseGradient([BLACK, WHITE], 1);
+    expect(result).toHaveLength(1);
+    expect(result[0]).toEqual(BLACK);
+  });
+
+  it('3-stop piecewise gradient: first=A, mid=B, last=C', () => {
+    // A=BLACK, B=RED, C=WHITE; count=5 → indices 0,1,2,3,4
+    // t=0.0 → seg0, local=0 → BLACK
+    // t=0.5 → seg1, local=0 → RED (boundary between seg 0 and seg 1)
+    // t=1.0 → seg1, local=1 → WHITE
+    const result = generatePiecewiseGradient([BLACK, RED, WHITE], 5);
+    expect(result[0]).toEqual(BLACK);
+    expect(result[4]).toEqual(WHITE);
+    expect(result).toHaveLength(5);
+  });
+
+  it('3-stop piecewise gradient: midpoint is exactly stop B at t=0.5', () => {
+    // count=5 → t values: 0, 0.25, 0.5, 0.75, 1.0
+    // index=2 → t=0.5 → rawSeg=1.0 → seg=min(floor(1.0),1)=1? No:
+    // Actually: rawSeg = 0.5 * 2 = 1.0, seg = min(floor(1.0),1) = min(1,1) = 1,
+    // but seg+1 = 2 which is out of bounds for 2 segments [0..1].
+    // Wait: for 3 stops, segments=2. seg = min(floor(rawSeg), segments-1) = min(1,1) = 1.
+    // localT = 1.0 - 1 = 0.0 → result = stops[1] + 0*(stops[2]-stops[1]) = RED.
+    const result = generatePiecewiseGradient([BLACK, RED, WHITE], 5);
+    expect(result[2]).toEqual(RED);
+  });
+
+  it('3-stop: quarter-way point is midpoint of A→B', () => {
+    // index=1 → t=0.25 → rawSeg=0.5 → seg=0, localT=0.5
+    // BLACK=[0,0,0,255] → RED=[255,0,0,255]: r=128, g=0, b=0, a=255
+    const result = generatePiecewiseGradient([BLACK, RED, WHITE], 5);
+    expect(result[1]).toEqual([128, 0, 0, 255]);
+  });
+
+  it('3-stop: three-quarter point is midpoint of B→C', () => {
+    // index=3 → t=0.75 → rawSeg=1.5 → seg=1, localT=0.5
+    // RED=[255,0,0,255] → WHITE=[255,255,255,255]: r=255, g=128, b=128, a=255
+    const result = generatePiecewiseGradient([BLACK, RED, WHITE], 5);
+    expect(result[3]).toEqual([255, 128, 128, 255]);
+  });
+
+  it('2-stop gradient with alpha interpolation', () => {
+    const transparent: [number, number, number, number] = [0, 0, 0, 0];
+    const opaque:      [number, number, number, number] = [0, 0, 0, 255];
+    const result = generatePiecewiseGradient([transparent, opaque], 3);
+    expect(result[0]).toEqual([0, 0, 0, 0]);
+    expect(result[1]).toEqual([0, 0, 0, 128]);
+    expect(result[2]).toEqual([0, 0, 0, 255]);
+  });
+
+  it('does not mutate the input stops array', () => {
+    const stops: [number, number, number, number][] = [[BLACK[0],BLACK[1],BLACK[2],BLACK[3]], [WHITE[0],WHITE[1],WHITE[2],WHITE[3]]];
+    const copy = stops.map(s => [...s]);
+    generatePiecewiseGradient(stops, 4);
+    expect(stops).toEqual(copy);
+  });
+
+  it('2-stop: RED → BLUE over 3 slots', () => {
+    const result = generatePiecewiseGradient([RED, BLUE], 3);
+    expect(result[0]).toEqual(RED);
+    expect(result[2]).toEqual(BLUE);
+    // mid: r=128, g=0, b=128, a=255
+    expect(result[1]).toEqual([128, 0, 128, 255]);
   });
 });

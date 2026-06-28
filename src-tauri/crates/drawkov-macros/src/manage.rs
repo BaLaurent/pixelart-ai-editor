@@ -81,12 +81,14 @@ mod tests {
             commands: vec![
                 Command::DrawPixel {
                     layer: None,
+                    frame: None,
                     at: Coord { x: 3, y: 7 },
                     color: Color::Rgba(10, 20, 30, 255),
                 },
                 Command::Undo,
                 Command::SetPixels {
                     layer: Some(1),
+                    frame: None,
                     pixels: vec![PixelEntry {
                         at: Coord { x: 0, y: 0 },
                         color: Color::Rgba(0, 0, 0, 128),
@@ -112,7 +114,10 @@ mod tests {
         );
 
         // Verify first command in full detail.
-        if let Command::DrawPixel { at, color, layer } = &restored.commands[0] {
+        if let Command::DrawPixel {
+            at, color, layer, ..
+        } = &restored.commands[0]
+        {
             assert_eq!(*at, Coord { x: 3, y: 7 });
             assert_eq!(*color, Color::Rgba(10, 20, 30, 255));
             assert_eq!(*layer, None);
@@ -124,7 +129,7 @@ mod tests {
         assert!(matches!(restored.commands[1], Command::Undo));
 
         // Verify third command.
-        if let Command::SetPixels { layer, pixels } = &restored.commands[2] {
+        if let Command::SetPixels { layer, pixels, .. } = &restored.commands[2] {
             assert_eq!(*layer, Some(1));
             assert_eq!(pixels.len(), 1);
             assert_eq!(pixels[0].at, Coord { x: 0, y: 0 });
@@ -167,6 +172,7 @@ mod tests {
             name: "colors".into(),
             commands: vec![Command::DrawPixel {
                 layer: None,
+                frame: None,
                 at: Coord { x: 0, y: 0 },
                 color: Color::Rgba(0xDE, 0xAD, 0xBE, 0xEF),
             }],

@@ -486,6 +486,9 @@ pub const EXPECTED_TOOLS: &[&str] = &[
     "add_frame_tag",
     "undo",
     "redo",
+    "export_png",
+    "export_gif",
+    "export_spritesheet",
 ];
 
 /// Expected MCP resource URIs.

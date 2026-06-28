@@ -339,9 +339,11 @@ impl DrawkovMcp {
         let client_id = DrawkovMcp::client_id(&peer);
         self.audit_tool(&client_id, "get_frames", serde_json::Value::Null);
         let frames = self.doc.frames();
+        let tags = self.doc.tags();
         let result = serde_json::json!({
             "revision": self.doc.revision(),
             "frames": frames,
+            "tags": tags,
         });
         Ok(CallToolResult::success(vec![Content::text(
             result.to_string(),

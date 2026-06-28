@@ -67,8 +67,40 @@ pub trait DocRead: Send + Sync {
     fn frames(&self) -> Vec<FrameInfo>;
     /// Current palette as a DTO.
     fn palette(&self) -> PaletteInfo;
-    /// Read a rectangular region of the composited canvas (all visible layers).
+    /// Snapshot of all frame tags.
+    ///
+    /// Default implementation reads tags from `document_owned()` — works
+    /// correctly for any impl that already provides that method, including
+    /// the Tauri `AppDocRead` forwarder. Override in `DocSnapshot` for
+    /// efficiency (avoids a clone when the doc is already held).
+    fn tags(&self) -> Vec<TagInfo> {
+        self.document_owned()
+            .tags
+            .iter()
+            .map(TagInfo::from_tag)
+            .collect()
+    }
+    /// Read a rectangular region of the composited canvas (all visible layers)
+    /// for the active frame. Used by callers that do not need frame targeting.
     fn get_pixels(&self, x: u32, y: u32, w: u32, h: u32) -> Result<Vec<Color>, CoreError>;
+    /// Read a rectangular region from a specific frame (all visible layers).
+    ///
+    /// `frame = None` reads from the active frame. Reading a non-active frame
+    /// MUST NOT change `active_frame` in the underlying document.
+    ///
+    /// Default implementation ignores `frame` and delegates to `get_pixels`.
+    /// Override in impls that can efficiently address individual frames
+    /// (e.g. `DocSnapshot`).
+    fn get_pixels_at(
+        &self,
+        _frame: Option<usize>,
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+    ) -> Result<Vec<Color>, CoreError> {
+        self.get_pixels(x, y, w, h)
+    }
     /// Owned snapshot of the current document (for compositor / exporter).
     ///
     /// Returns an owned clone of the document. Concrete snapshot types clone

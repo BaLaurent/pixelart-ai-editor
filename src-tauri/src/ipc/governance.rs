@@ -178,7 +178,7 @@ pub fn ack_privacy_notice(state: State<AppState>) -> Result<(), IpcError> {
     settings.privacy_acked = true;
     state
         .db
-        .settings_store(&*settings)
+        .settings_store(&settings)
         .map_err(|e| IpcError::from(format!("ack_privacy: {e}")))
 }
 

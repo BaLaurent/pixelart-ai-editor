@@ -36,7 +36,9 @@ pub fn get_cel_pixels(
 ) -> Result<Vec<u8>, IpcError> {
     let doc = state.app_doc.document_owned();
     let layer_idx = layer.unwrap_or(doc.active_layer);
-    Ok(drawkov_core::get_cel_pixels_from_doc(&doc, layer_idx, frame))
+    Ok(drawkov_core::get_cel_pixels_from_doc(
+        &doc, layer_idx, frame,
+    ))
 }
 
 #[tauri::command]

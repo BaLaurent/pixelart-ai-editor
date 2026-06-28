@@ -45,6 +45,7 @@ fn bench_draw_pixel_p95() {
             Actor::Human,
             Command::DrawPixel {
                 layer: None,
+                frame: None,
                 at: Coord { x: 0, y: 0 },
                 color: Color::Rgba(0, 0, 0, 255),
             },
@@ -62,6 +63,7 @@ fn bench_draw_pixel_p95() {
             Actor::Human,
             Command::DrawPixel {
                 layer: None,
+                frame: None,
                 at: Coord { x, y },
                 color: Color::Rgba(i as u8, 0, 0, 255),
             },
@@ -121,6 +123,7 @@ fn bench_set_pixels_1000px_p95() {
             Actor::Human,
             Command::SetPixels {
                 layer: None,
+                frame: None,
                 pixels: batch.clone(),
             },
             None,
@@ -135,6 +138,7 @@ fn bench_set_pixels_1000px_p95() {
             Actor::Human,
             Command::SetPixels {
                 layer: None,
+                frame: None,
                 pixels: batch.clone(),
             },
             None,

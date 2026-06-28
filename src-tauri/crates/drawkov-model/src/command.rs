@@ -49,6 +49,9 @@ pub enum Command {
     DrawPixel {
         /// Target layer index; `None` = active layer.
         layer: Option<usize>,
+        /// Target frame index; `None` = active frame.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<usize>,
         at: Coord,
         color: Color,
     },
@@ -57,6 +60,9 @@ pub enum Command {
     SetPixels {
         /// Target layer index; `None` = active layer.
         layer: Option<usize>,
+        /// Target frame index; `None` = active frame.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<usize>,
         /// List of `{ at, color }` entries.
         pixels: Vec<PixelEntry>,
     },
@@ -65,16 +71,27 @@ pub enum Command {
     Erase {
         /// Target layer index; `None` = active layer.
         layer: Option<usize>,
+        /// Target frame index; `None` = active frame.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<usize>,
         at: Coord,
     },
 
     /// Erase all pixels on a layer.
-    ClearLayer { layer: usize },
+    ClearLayer {
+        layer: usize,
+        /// Target frame index; `None` = active frame.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<usize>,
+    },
 
     /// Draw a straight line using Bresenham's algorithm.
     DrawLine {
         /// Target layer index; `None` = active layer.
         layer: Option<usize>,
+        /// Target frame index; `None` = active frame.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<usize>,
         from: Coord,
         to: Coord,
         color: Color,
@@ -84,6 +101,9 @@ pub enum Command {
     DrawRect {
         /// Target layer index; `None` = active layer.
         layer: Option<usize>,
+        /// Target frame index; `None` = active frame.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<usize>,
         /// One corner of the rectangle.
         from: Coord,
         /// The opposite corner (inclusive).
@@ -92,11 +112,13 @@ pub enum Command {
         /// If `true`, fill the interior; otherwise draw only the outline.
         filled: bool,
     },
-
     /// Draw an ellipse (axis-aligned) outline or filled ellipse.
     DrawEllipse {
         /// Target layer index; `None` = active layer.
         layer: Option<usize>,
+        /// Target frame index; `None` = active frame.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<usize>,
         center: Coord,
         /// Horizontal radius.
         rx: u32,
@@ -111,6 +133,9 @@ pub enum Command {
     DrawCurve {
         /// Target layer index; `None` = active layer.
         layer: Option<usize>,
+        /// Target frame index; `None` = active frame.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<usize>,
         /// Two or more points defining the curve; first and last are endpoints.
         points: Vec<Coord>,
         color: Color,
@@ -120,6 +145,9 @@ pub enum Command {
     FillBucket {
         /// Target layer index; `None` = active layer.
         layer: Option<usize>,
+        /// Target frame index; `None` = active frame.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<usize>,
         at: Coord,
         color: Color,
     },
@@ -344,6 +372,7 @@ mod tests {
     fn draw_pixel() -> Command {
         Command::DrawPixel {
             layer: Some(0),
+            frame: None,
             at: Coord { x: 10, y: 20 },
             color: Color::Rgba(255, 0, 0, 255),
         }
@@ -372,6 +401,7 @@ mod tests {
     fn set_pixels_round_trip() {
         let cmd = Command::SetPixels {
             layer: None,
+            frame: None,
             pixels: vec![
                 PixelEntry {
                     at: Coord { x: 0, y: 0 },
@@ -460,6 +490,7 @@ mod tests {
     fn cost_set_pixels_is_entry_count() {
         let cmd = Command::SetPixels {
             layer: None,
+            frame: None,
             pixels: vec![
                 PixelEntry {
                     at: Coord { x: 0, y: 0 },
@@ -475,6 +506,7 @@ mod tests {
     fn cost_draw_rect_fill() {
         let cmd = Command::DrawRect {
             layer: None,
+            frame: None,
             from: Coord { x: 0, y: 0 },
             to: Coord { x: 9, y: 4 },
             color: Color::Rgba(0, 0, 0, 255),
@@ -487,6 +519,7 @@ mod tests {
     fn cost_draw_line() {
         let cmd = Command::DrawLine {
             layer: None,
+            frame: None,
             from: Coord { x: 0, y: 0 },
             to: Coord { x: 9, y: 4 },
             color: Color::Rgba(0, 0, 0, 255),
@@ -497,10 +530,18 @@ mod tests {
 
     #[test]
     fn cost_clear_and_fill_bucket_are_zero() {
-        assert_eq!(Command::ClearLayer { layer: 0 }.cost_px_ops(), 0);
+        assert_eq!(
+            Command::ClearLayer {
+                layer: 0,
+                frame: None
+            }
+            .cost_px_ops(),
+            0
+        );
         assert_eq!(
             Command::FillBucket {
                 layer: None,
+                frame: None,
                 at: Coord { x: 5, y: 5 },
                 color: Color::Rgba(0, 0, 0, 255)
             }

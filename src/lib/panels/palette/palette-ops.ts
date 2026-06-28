@@ -80,6 +80,43 @@ export function buildRemapPaletteCmd(
 }
 
 // ---------------------------------------------------------------------------
+// Gradient generation (N-stop piecewise linear)
+// ---------------------------------------------------------------------------
+
+/**
+ * Generate `count` colors as a piecewise-linear gradient through `stops`.
+ *
+ * - <2 stops or count === 0 → returns `[]` (caller should treat as no-op).
+ * - 2 stops [A, B]: linear A→B across `count` slots.
+ * - 3+ stops [A, B, C, …]: piecewise linear; each consecutive pair of stops
+ *   defines one segment, and the t=0…1 parameter is stretched across all
+ *   segments uniformly.
+ *
+ * Alpha is interpolated along with RGB.
+ */
+export function generatePiecewiseGradient(
+  stops: [number, number, number, number][],
+  count: number,
+): [number, number, number, number][] {
+  if (stops.length < 2 || count === 0) return [];
+  const segments = stops.length - 1;
+  return Array.from({ length: count }, (_, i) => {
+    const t = count > 1 ? i / (count - 1) : 0;
+    const rawSeg = t * segments;
+    const seg = Math.min(Math.floor(rawSeg), segments - 1);
+    const localT = rawSeg - seg;
+    const a = stops[seg];
+    const b = stops[seg + 1];
+    return [
+      Math.round(a[0] + (b[0] - a[0]) * localT),
+      Math.round(a[1] + (b[1] - a[1]) * localT),
+      Math.round(a[2] + (b[2] - a[2]) * localT),
+      Math.round(a[3] + (b[3] - a[3]) * localT),
+    ] as [number, number, number, number];
+  });
+}
+
+// ---------------------------------------------------------------------------
 // File-intent factory
 // ---------------------------------------------------------------------------
 

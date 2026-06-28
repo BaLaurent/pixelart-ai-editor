@@ -27,7 +27,7 @@ use std::sync::{mpsc, Arc};
 
 use drawkov_model::{
     Actor, Color, ColorMode, Command, CommandSink, CoreError, DocInfo, DocRead, Document,
-    FrameInfo, LayerInfo, Palette, PaletteInfo, Receipt, Revision,
+    FrameInfo, LayerInfo, Palette, PaletteInfo, Receipt, Revision, TagInfo,
 };
 use parking_lot::RwLock;
 
@@ -84,8 +84,23 @@ impl DocRead for DocSnapshot {
         PaletteInfo::from_palette(&self.doc.palette)
     }
 
+    fn tags(&self) -> Vec<TagInfo> {
+        self.doc.tags.iter().map(TagInfo::from_tag).collect()
+    }
+
+    fn get_pixels_at(
+        &self,
+        frame: Option<usize>,
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+    ) -> Result<Vec<Color>, CoreError> {
+        get_pixels_from_doc(&self.doc, frame, x, y, w, h)
+    }
+
     fn get_pixels(&self, x: u32, y: u32, w: u32, h: u32) -> Result<Vec<Color>, CoreError> {
-        get_pixels_from_doc(&self.doc, x, y, w, h)
+        get_pixels_from_doc(&self.doc, None, x, y, w, h)
     }
 
     fn document_owned(&self) -> Document {
@@ -290,6 +305,7 @@ mod tests {
             Actor::Human,
             Command::DrawPixel {
                 layer: None,
+                frame: None,
                 at: Coord { x: 5, y: 7 },
                 color: Color::Rgba(255, 0, 0, 255),
             },
@@ -314,6 +330,7 @@ mod tests {
                     Actor::Human,
                     Command::DrawPixel {
                         layer: None,
+                        frame: None,
                         at: Coord { x: i % 8, y: 0 },
                         color: Color::Rgba(i as u8, 0, 0, 255),
                     },
@@ -339,6 +356,7 @@ mod tests {
             Actor::Human,
             Command::DrawPixel {
                 layer: None,
+                frame: None,
                 at: Coord { x: 0, y: 0 },
                 color: Color::Rgba(1, 2, 3, 255),
             },
@@ -351,6 +369,7 @@ mod tests {
             Actor::Human,
             Command::DrawPixel {
                 layer: None,
+                frame: None,
                 at: Coord { x: 1, y: 0 },
                 color: Color::Rgba(4, 5, 6, 255),
             },
@@ -394,6 +413,7 @@ mod tests {
                             Actor::Ai(format!("thread-{t}")),
                             Command::DrawPixel {
                                 layer: None,
+                                frame: None,
                                 at: Coord { x, y: 0 },
                                 color: Color::Rgba(t as u8, i as u8, 0, 255),
                             },
@@ -447,6 +467,7 @@ mod tests {
             Actor::Human,
             Command::DrawPixel {
                 layer: None,
+                frame: None,
                 at: Coord { x: 3, y: 3 },
                 color: Color::Rgba(10, 20, 30, 255),
             },
@@ -501,6 +522,7 @@ mod tests {
             Actor::Ai("bot".into()),
             Command::DrawPixel {
                 layer: None,
+                frame: None,
                 at: Coord { x: 0, y: 0 },
                 color: Color::Rgba(50, 60, 70, 255),
             },
@@ -511,6 +533,7 @@ mod tests {
             Actor::Ai("bot".into()),
             Command::DrawPixel {
                 layer: None,
+                frame: None,
                 at: Coord { x: 1, y: 0 },
                 color: Color::Rgba(80, 90, 100, 255),
             },
@@ -523,6 +546,7 @@ mod tests {
             Actor::Human,
             Command::DrawPixel {
                 layer: None,
+                frame: None,
                 at: Coord { x: 7, y: 7 },
                 color: Color::Rgba(1, 2, 3, 255),
             },
@@ -546,6 +570,108 @@ mod tests {
         assert_eq!(
             snap.get_pixels(7, 7, 1, 1).unwrap(),
             vec![Color::Rgba(1, 2, 3, 255)]
+        );
+    }
+
+    // TC-ENG-08: Tags round-trip through add_frame_tag → DocRead::tags().
+    #[test]
+    fn tags_round_trip_through_read_api() {
+        use drawkov_model::TagDirection;
+        let (engine, sink, _rx) = start_engine_blank(8, 8, ColorMode::Rgba, None, settings());
+        // No tags yet.
+        assert!(engine.snapshot().tags().is_empty(), "fresh doc has no tags");
+
+        // Add a tag.
+        sink.submit(
+            Actor::Human,
+            Command::AddFrameTag {
+                name: "walk".into(),
+                from_frame: 0,
+                to_frame: 0,
+                direction: TagDirection::Forward,
+            },
+            None,
+        )
+        .unwrap();
+
+        let tags = engine.snapshot().tags();
+        assert_eq!(tags.len(), 1, "one tag after add_frame_tag");
+        assert_eq!(tags[0].name, "walk");
+        assert_eq!(tags[0].from_frame, 0);
+        assert_eq!(tags[0].to_frame, 0);
+        assert!(matches!(tags[0].direction, TagDirection::Forward));
+    }
+
+    // TC-ENG-09: New RGBA document has empty palette; Indexed keeps default palette.
+    #[test]
+    fn new_rgba_doc_has_empty_palette() {
+        let (engine, _sink, _rx) = start_engine_blank(8, 8, ColorMode::Rgba, None, settings());
+        let palette = engine.snapshot().palette();
+        assert!(
+            palette.colors.is_empty(),
+            "RGBA initial palette must be empty; got {} colors",
+            palette.colors.len()
+        );
+    }
+
+    // TC-ENG-10: New Indexed document retains the default palette.
+    #[test]
+    fn new_indexed_doc_has_default_palette() {
+        let (engine, _sink, _rx) = start_engine_blank(8, 8, ColorMode::Indexed, None, settings());
+        let palette = engine.snapshot().palette();
+        assert!(
+            !palette.colors.is_empty(),
+            "Indexed initial palette must be non-empty"
+        );
+    }
+
+    // TC-ENG-11: get_pixels_at on a non-active frame does not change active_frame.
+    #[test]
+    fn get_pixels_at_non_active_frame_does_not_change_active_frame() {
+        let (engine, sink, _rx) = start_engine_blank(4, 4, ColorMode::Rgba, None, settings());
+        // Add a second frame (the newly added frame becomes active).
+        sink.submit(Actor::Human, Command::AddFrame { after: None }, None)
+            .unwrap();
+
+        // Draw a distinct pixel on each frame via frame-targeted writes.
+        let c0 = Color::Rgba(10, 20, 30, 255);
+        let c1 = Color::Rgba(40, 50, 60, 255);
+        sink.submit(
+            Actor::Human,
+            Command::DrawPixel {
+                layer: None,
+                frame: Some(0),
+                at: Coord { x: 0, y: 0 },
+                color: c0,
+            },
+            None,
+        )
+        .unwrap();
+        sink.submit(
+            Actor::Human,
+            Command::DrawPixel {
+                layer: None,
+                frame: Some(1),
+                at: Coord { x: 0, y: 0 },
+                color: c1,
+            },
+            None,
+        )
+        .unwrap();
+
+        let snap = engine.snapshot();
+        let active_before = snap.info().active_frame;
+
+        // get_pixels_at addresses each frame independently of the active frame.
+        assert_eq!(snap.get_pixels_at(Some(0), 0, 0, 1, 1).unwrap(), vec![c0]);
+        assert_eq!(snap.get_pixels_at(Some(1), 0, 0, 1, 1).unwrap(), vec![c1]);
+
+        // Reading a non-active frame must not change active_frame.
+        let snap2 = engine.snapshot();
+        assert_eq!(
+            snap2.info().active_frame,
+            active_before,
+            "active_frame must be unchanged after get_pixels_at"
         );
     }
 }

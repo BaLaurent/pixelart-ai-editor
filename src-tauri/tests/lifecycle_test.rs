@@ -28,6 +28,7 @@ fn recovery_file_survives_simulated_crash() {
         Actor::Human,
         Command::DrawPixel {
             layer: None,
+            frame: None,
             at: Coord { x: 3, y: 4 },
             color: Color::Rgba(100, 150, 200, 255),
         },
@@ -72,6 +73,7 @@ fn panic_reverts_ai_patches_deterministically() {
         Actor::Human,
         Command::DrawPixel {
             layer: None,
+            frame: None,
             at: Coord { x: 0, y: 0 },
             color: Color::Rgba(255, 0, 0, 255),
         },
@@ -85,6 +87,7 @@ fn panic_reverts_ai_patches_deterministically() {
         Actor::Ai(ai.clone()),
         Command::DrawPixel {
             layer: None,
+            frame: None,
             at: Coord { x: 8, y: 8 },
             color: Color::Rgba(0, 255, 0, 255),
         },

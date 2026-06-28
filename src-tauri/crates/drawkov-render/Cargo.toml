@@ -7,4 +7,5 @@ description = "CPU compositor and resource-text generator for Drawkov (MCP resou
 [dependencies]
 drawkov-model = { path = "../drawkov-model" }
 image = { workspace = true }
+gif   = { workspace = true }
 uuid = { workspace = true }

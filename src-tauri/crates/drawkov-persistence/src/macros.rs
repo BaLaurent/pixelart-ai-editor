@@ -59,11 +59,13 @@ mod tests {
             commands: vec![
                 Command::DrawPixel {
                     layer: None,
+                    frame: None,
                     at: Coord { x: 5, y: 5 },
                     color: Color::Rgba(255, 0, 0, 255),
                 },
                 Command::DrawPixel {
                     layer: None,
+                    frame: None,
                     at: Coord { x: 6, y: 6 },
                     color: Color::Rgba(0, 255, 0, 255),
                 },

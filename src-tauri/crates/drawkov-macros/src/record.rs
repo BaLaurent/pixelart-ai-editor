@@ -101,16 +101,19 @@ mod tests {
         rec.start();
         rec.push(Command::DrawPixel {
             layer: None,
+            frame: None,
             at: Coord { x: 0, y: 0 },
             color: Color::Rgba(255, 0, 0, 255),
         });
         rec.push(Command::DrawPixel {
             layer: None,
+            frame: None,
             at: Coord { x: 1, y: 0 },
             color: Color::Rgba(0, 255, 0, 255),
         });
         rec.push(Command::DrawPixel {
             layer: None,
+            frame: None,
             at: Coord { x: 2, y: 0 },
             color: Color::Rgba(0, 0, 255, 255),
         });
@@ -125,7 +128,10 @@ mod tests {
             Color::Rgba(0, 0, 255, 255),
         ];
         for (i, (cmd, expected_color)) in m.commands.iter().zip(expected_colors).enumerate() {
-            if let Command::DrawPixel { at, color, layer } = cmd {
+            if let Command::DrawPixel {
+                at, color, layer, ..
+            } = cmd
+            {
                 assert_eq!(at.x, i as u32, "x coord mismatch at index {i}");
                 assert_eq!(*color, expected_color, "color mismatch at index {i}");
                 assert_eq!(*layer, None, "layer must be None at index {i}");
@@ -181,6 +187,7 @@ mod tests {
         rec.start();
         rec.push(Command::SetPixels {
             layer: Some(2),
+            frame: None,
             pixels: vec![
                 PixelEntry {
                     at: Coord { x: 5, y: 5 },
@@ -195,7 +202,7 @@ mod tests {
         let m = rec.into_macro("ai-batch");
 
         assert_eq!(m.commands.len(), 1);
-        if let Command::SetPixels { layer, pixels } = &m.commands[0] {
+        if let Command::SetPixels { layer, pixels, .. } = &m.commands[0] {
             assert_eq!(*layer, Some(2));
             assert_eq!(pixels.len(), 2);
             assert_eq!(pixels[0].at.x, 5);
@@ -214,12 +221,14 @@ mod tests {
         rec.start();
         rec.push(Command::DrawPixel {
             layer: None,
+            frame: None,
             at: Coord { x: 0, y: 0 },
             color: Color::Rgba(1, 2, 3, 4),
         });
         // Simulate an AI command — same Command enum, same storage.
         rec.push(Command::DrawPixel {
             layer: None,
+            frame: None,
             at: Coord { x: 1, y: 0 },
             color: Color::Rgba(5, 6, 7, 8),
         });

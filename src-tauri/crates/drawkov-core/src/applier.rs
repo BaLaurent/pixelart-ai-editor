@@ -139,26 +139,39 @@ fn apply_command_inner(
         } => apply_new_document(doc, revision, history, width, height, mode, palette),
 
         // ── Pixel ops ───────────────────────────────────────────────────────
-        Command::DrawPixel { layer, at, color } => {
-            let (inv, dir, _) = pixels::apply_draw_pixel_raw(doc, layer, at, color)?;
+        Command::DrawPixel {
+            layer,
+            frame,
+            at,
+            color,
+        } => {
+            let f = frame.unwrap_or(doc.active_frame);
+            let (inv, dir, _) = pixels::apply_draw_pixel_raw(doc, layer, f, at, color)?;
             let (inv, dir, n) =
                 constrain_to_selection(doc, editor, Patch::Pixel(inv), Patch::Pixel(dir));
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::SetPixels { layer, pixels: px } => {
-            let (inv, dir, _) = pixels::apply_set_pixels_raw(doc, layer, px)?;
+        Command::SetPixels {
+            layer,
+            frame,
+            pixels: px,
+        } => {
+            let f = frame.unwrap_or(doc.active_frame);
+            let (inv, dir, _) = pixels::apply_set_pixels_raw(doc, layer, f, px)?;
             let (inv, dir, n) =
                 constrain_to_selection(doc, editor, Patch::Pixel(inv), Patch::Pixel(dir));
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::Erase { layer, at } => {
-            let (inv, dir, _) = pixels::apply_erase_raw(doc, layer, at)?;
+        Command::Erase { layer, frame, at } => {
+            let f = frame.unwrap_or(doc.active_frame);
+            let (inv, dir, _) = pixels::apply_erase_raw(doc, layer, f, at)?;
             let (inv, dir, n) =
                 constrain_to_selection(doc, editor, Patch::Pixel(inv), Patch::Pixel(dir));
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::ClearLayer { layer } => {
-            let (inv, dir, n) = pixels::apply_clear_layer_raw(doc, layer)?;
+        Command::ClearLayer { layer, frame } => {
+            let f = frame.unwrap_or(doc.active_frame);
+            let (inv, dir, n) = pixels::apply_clear_layer_raw(doc, layer, f)?;
             Ok(commit(
                 revision,
                 history,
@@ -176,49 +189,64 @@ fn apply_command_inner(
         // ── Draw shapes (F-02 / F-03) ────────────────────────────────────────
         Command::DrawLine {
             layer,
+            frame,
             from,
             to,
             color,
         } => {
-            let (inv, dir, _) = shapes::apply_draw_line_raw(doc, layer, from, to, color)?;
+            let f = frame.unwrap_or(doc.active_frame);
+            let (inv, dir, _) = shapes::apply_draw_line_raw(doc, layer, f, from, to, color)?;
             let (inv, dir, n) = constrain_to_selection(doc, editor, inv, dir);
             Ok(commit(revision, history, actor, inv, dir, n))
         }
         Command::DrawRect {
             layer,
+            frame,
             from,
             to,
             color,
             filled,
         } => {
-            let (inv, dir, _) = shapes::apply_draw_rect_raw(doc, layer, from, to, color, filled)?;
+            let f = frame.unwrap_or(doc.active_frame);
+            let (inv, dir, _) =
+                shapes::apply_draw_rect_raw(doc, layer, f, from, to, color, filled)?;
             let (inv, dir, n) = constrain_to_selection(doc, editor, inv, dir);
             Ok(commit(revision, history, actor, inv, dir, n))
         }
         Command::DrawEllipse {
             layer,
+            frame,
             center,
             rx,
             ry,
             color,
             filled,
         } => {
+            let f = frame.unwrap_or(doc.active_frame);
             let (inv, dir, _) =
-                shapes::apply_draw_ellipse_raw(doc, layer, center, rx, ry, color, filled)?;
+                shapes::apply_draw_ellipse_raw(doc, layer, f, center, rx, ry, color, filled)?;
             let (inv, dir, n) = constrain_to_selection(doc, editor, inv, dir);
             Ok(commit(revision, history, actor, inv, dir, n))
         }
         Command::DrawCurve {
             layer,
+            frame,
             points,
             color,
         } => {
-            let (inv, dir, _) = shapes::apply_draw_curve_raw(doc, layer, points, color)?;
+            let f = frame.unwrap_or(doc.active_frame);
+            let (inv, dir, _) = shapes::apply_draw_curve_raw(doc, layer, f, points, color)?;
             let (inv, dir, n) = constrain_to_selection(doc, editor, inv, dir);
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::FillBucket { layer, at, color } => {
-            let (inv, dir, _) = shapes::apply_fill_bucket_raw(doc, layer, at, color)?;
+        Command::FillBucket {
+            layer,
+            frame,
+            at,
+            color,
+        } => {
+            let f = frame.unwrap_or(doc.active_frame);
+            let (inv, dir, _) = shapes::apply_fill_bucket_raw(doc, layer, f, at, color)?;
             let (inv, dir, n) = constrain_to_selection(doc, editor, inv, dir);
             Ok(commit(revision, history, actor, inv, dir, n))
         }
@@ -563,7 +591,11 @@ pub fn create_initial_document(
         id: Uuid::new_v4(),
         name: "Default".into(),
         indexed: mode == ColorMode::Indexed,
-        colors: default_palette(),
+        colors: if mode == ColorMode::Indexed {
+            default_palette()
+        } else {
+            vec![]
+        },
     });
     Document {
         id: Uuid::new_v4(),

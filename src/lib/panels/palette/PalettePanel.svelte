@@ -14,6 +14,7 @@
     buildSetColorIndexCmd,
     buildRemapPaletteCmd,
     buildFileIntent,
+    generatePiecewiseGradient,
   } from './palette-ops';
   import type { FileIntent } from './types';
 
@@ -26,6 +27,8 @@
     colorMode: ColorMode;
     /** Active palette index in indexed mode (used to highlight the active swatch). */
     activeIndex?: number | undefined;
+    /** The current foreground color (hex string); used by "Add" to add the active color. */
+    activeColor?: Color;
     onCommand: (cmd: Command) => void;
     onFileIntent: (intent: FileIntent) => void;
     /** Emitted when a swatch is clicked to pick that color. */
@@ -36,6 +39,7 @@
     palette,
     colorMode,
     activeIndex = 0,
+    activeColor = '#000000ff',
     onCommand,
     onFileIntent,
     onColorPick,
@@ -57,6 +61,16 @@
    * Initialized to identity mapping when entering remap mode.
    */
   let remapTargets = $state<number[]>([]);
+
+  /**
+   * Gradient mode: user selects up to 3 stops (A, B, C) to generate a
+   * piecewise gradient filling the entire palette.
+   * -1 = current active color; >=0 = palette slot index; null = stop unused.
+   */
+  let gradientMode = $state(false);
+  let gradientStopA = $state(-1);
+  let gradientStopB = $state(0);
+  let gradientStopC = $state<number | null>(null);
 
   // ---------------------------------------------------------------------------
   // Swatch click: pick color
@@ -145,14 +159,19 @@
   // ---------------------------------------------------------------------------
 
   function addColor() {
+    // Add the current active color (not hardcoded black).
+    const parsed = parseColor(activeColor);
+    const quad: [number, number, number, number] = parsed
+      ? [parsed.r, parsed.g, parsed.b, parsed.a]
+      : [0, 0, 0, 255];
     onCommand(buildSetPaletteCmd(
       palette,
-      [...palette.colors, [0, 0, 0, 255]] as [number, number, number, number][],
+      [...palette.colors, quad] as [number, number, number, number][],
     ));
   }
 
   function removeColor(index: number) {
-    if (palette.colors.length <= 1) return;
+    // No minimum guard — allow deleting down to an empty palette.
     onCommand(buildSetPaletteCmd(
       palette,
       palette.colors.filter((_, i) => i !== index) as [number, number, number, number][],
@@ -172,23 +191,48 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Gradient entry point
+  // Gradient mode — N-stop piecewise generator
   // ---------------------------------------------------------------------------
 
-  function generateGradient() {
-    const count = palette.colors.length;
-    const first = palette.colors[0] ?? [0, 0, 0, 255];
-    const last  = palette.colors[count - 1] ?? [255, 255, 255, 255];
-    const newColors = Array.from({ length: count }, (_, i) => {
-      const t = count > 1 ? i / (count - 1) : 0;
-      return [
-        Math.round(first[0] + (last[0] - first[0]) * t),
-        Math.round(first[1] + (last[1] - first[1]) * t),
-        Math.round(first[2] + (last[2] - first[2]) * t),
-        255,
-      ] as [number, number, number, number];
-    });
+  function enterGradientMode() {
+    gradientStopA = -1; // current color
+    gradientStopB = colors.length > 0 ? 0 : -1;
+    gradientStopC = null; // optional third stop, disabled by default
+    gradientMode = true;
+  }
+
+  function cancelGradientMode() {
+    gradientMode = false;
+  }
+
+  /** Resolve a stop source (-1 = current color, >=0 = palette index) to a quad. */
+  function resolveStop(
+    src: number,
+    activeQuad: [number, number, number, number],
+  ): [number, number, number, number] {
+    if (src === -1) return activeQuad;
+    return colors[src] ?? activeQuad;
+  }
+
+  function applyGradient() {
+    const parsed = parseColor(activeColor);
+    const activeQuad: [number, number, number, number] = parsed
+      ? [parsed.r, parsed.g, parsed.b, parsed.a]
+      : [0, 0, 0, 255];
+
+    const stops: [number, number, number, number][] = [
+      resolveStop(gradientStopA, activeQuad),
+      resolveStop(gradientStopB, activeQuad),
+    ];
+    if (gradientStopC !== null) {
+      stops.push(resolveStop(gradientStopC, activeQuad));
+    }
+
+    const newColors = generatePiecewiseGradient(stops, colors.length);
+    if (newColors.length === 0) return; // empty palette or <2 stops resolved
+
     onCommand(buildSetPaletteCmd(palette, newColors));
+    gradientMode = false;
   }
 
   let colors = $derived(palette.colors);
@@ -231,73 +275,132 @@
         <button onclick={cancelRemap} aria-label="Cancel remap">Cancel</button>
       </div>
     </div>
+
+  <!-- Gradient stop selection UI -->
+  {:else if gradientMode}
+    <div class="gradient-panel" aria-label="Gradient generator">
+      <p class="remap-hint">Pick 2–3 stops to fill the palette as a gradient:</p>
+      <div class="gradient-stops">
+        <label class="gradient-stop-row">
+          <span class="gradient-stop-label">Stop A</span>
+          <select
+            aria-label="Gradient stop A"
+            value={gradientStopA}
+            onchange={(e) => { gradientStopA = parseInt((e.target as HTMLSelectElement).value, 10); }}
+          >
+            <option value={-1}>Current color</option>
+            {#each colors as _q, i}
+              <option value={i}>Slot {i}</option>
+            {/each}
+          </select>
+        </label>
+        <label class="gradient-stop-row">
+          <span class="gradient-stop-label">Stop B</span>
+          <select
+            aria-label="Gradient stop B"
+            value={gradientStopB}
+            onchange={(e) => { gradientStopB = parseInt((e.target as HTMLSelectElement).value, 10); }}
+          >
+            <option value={-1}>Current color</option>
+            {#each colors as _q, i}
+              <option value={i}>Slot {i}</option>
+            {/each}
+          </select>
+        </label>
+        <label class="gradient-stop-row">
+          <span class="gradient-stop-label">Stop C</span>
+          <select
+            aria-label="Gradient stop C"
+            value={gradientStopC ?? -2}
+            onchange={(e) => {
+              const v = parseInt((e.target as HTMLSelectElement).value, 10);
+              gradientStopC = v === -2 ? null : v;
+            }}
+          >
+            <option value={-2}>— none —</option>
+            <option value={-1}>Current color</option>
+            {#each colors as _q, i}
+              <option value={i}>Slot {i}</option>
+            {/each}
+          </select>
+        </label>
+      </div>
+      <div class="remap-actions">
+        <button onclick={applyGradient} aria-label="Apply gradient">Apply</button>
+        <button onclick={cancelGradientMode} aria-label="Cancel gradient">Cancel</button>
+      </div>
+    </div>
+
   {:else}
     <!-- Normal swatch list -->
     <div class="swatch-list" aria-label="Palette swatches">
-      {#each colors as quad, i}
-        {@const hex = indexToHexColor(i, colors)}
-        <div
-          class="swatch-row"
-          class:active={colorMode === 'indexed' && i === activeIndex}
-          aria-label={`Swatch ${i}`}
-        >
-          {#if editingIndex === i}
-            <input
-              class="edit-hex"
-              type="text"
-              aria-label={`Edit color ${i}`}
-              value={editHex}
-              oninput={(e) => { editHex = (e.target as HTMLInputElement).value; }}
-              onkeydown={(e) => {
-                if (e.key === 'Enter') commitEdit();
-                else if (e.key === 'Escape') cancelEdit();
-              }}
-              onblur={commitEdit}
-            />
-          {:else}
+      {#if colors.length === 0}
+        <p class="empty-palette">No colors. Use "Add" to start your palette.</p>
+      {:else}
+        {#each colors as quad, i}
+          {@const hex = indexToHexColor(i, colors)}
+          <div
+            class="swatch-row"
+            class:active={colorMode === 'indexed' && i === activeIndex}
+            aria-label={`Swatch ${i}`}
+          >
+            {#if editingIndex === i}
+              <input
+                class="edit-hex"
+                type="text"
+                aria-label={`Edit color ${i}`}
+                value={editHex}
+                oninput={(e) => { editHex = (e.target as HTMLInputElement).value; }}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') commitEdit();
+                  else if (e.key === 'Escape') cancelEdit();
+                }}
+                onblur={commitEdit}
+              />
+            {:else}
+              <button
+                class="swatch-btn"
+                aria-label={colorMode === 'indexed'
+                  ? `Palette slot ${i}`
+                  : `Color ${hex}`}
+                style={`background:${hex.slice(0, 7)};opacity:${parseInt(hex.slice(7), 16) / 255};`}
+                onclick={() => onSwatchClick(i)}
+                ondblclick={() => startEdit(i)}
+              ></button>
+            {/if}
+
+            {#if colorMode === 'indexed'}
+              <span class="index-badge" aria-label={`Index ${i}`}>{i}</span>
+            {/if}
+
             <button
-              class="swatch-btn"
-              aria-label={colorMode === 'indexed'
-                ? `Palette slot ${i}`
-                : `Color ${hex}`}
-              style={`background:${hex.slice(0, 7)};opacity:${parseInt(hex.slice(7), 16) / 255};`}
-              onclick={() => onSwatchClick(i)}
-              ondblclick={() => startEdit(i)}
-            ></button>
-          {/if}
+              class="reorder-btn"
+              aria-label={`Move swatch ${i} up`}
+              disabled={i === 0}
+              onclick={() => moveUp(i)}
+            >▲</button>
+            <button
+              class="reorder-btn"
+              aria-label={`Move swatch ${i} down`}
+              disabled={i === colors.length - 1}
+              onclick={() => moveDown(i)}
+            >▼</button>
 
-          {#if colorMode === 'indexed'}
-            <span class="index-badge" aria-label={`Index ${i}`}>{i}</span>
-          {/if}
-
-          <button
-            class="reorder-btn"
-            aria-label={`Move swatch ${i} up`}
-            disabled={i === 0}
-            onclick={() => moveUp(i)}
-          >▲</button>
-          <button
-            class="reorder-btn"
-            aria-label={`Move swatch ${i} down`}
-            disabled={i === colors.length - 1}
-            onclick={() => moveDown(i)}
-          >▼</button>
-
-          <button
-            class="remove-btn"
-            aria-label={`Remove swatch ${i}`}
-            disabled={colors.length <= 1}
-            onclick={() => removeColor(i)}
-          >✕</button>
-        </div>
-      {/each}
+            <button
+              class="remove-btn"
+              aria-label={`Remove swatch ${i}`}
+              onclick={() => removeColor(i)}
+            >✕</button>
+          </div>
+        {/each}
+      {/if}
     </div>
 
     <!-- Palette actions -->
     <div class="palette-actions">
       <button aria-label="Add color" onclick={addColor}>+ Add</button>
       <button aria-label="Remap palette" onclick={enterRemapMode}>Remap…</button>
-      <button aria-label="Generate gradient" onclick={generateGradient}>Gradient</button>
+      <button aria-label="Generate gradient" onclick={enterGradientMode}>Gradient</button>
     </div>
 
     <!-- Import / Export -->
@@ -518,5 +621,49 @@
     border: 1px solid rgba(255,255,255,0.1);
     background: rgba(255,255,255,0.08);
     color: var(--panel-fg, #e0e0e0);
+  }
+
+  /* Gradient mode */
+  .gradient-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .gradient-stops {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .gradient-stop-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .gradient-stop-label {
+    font-size: 11px;
+    min-width: 48px;
+    color: var(--panel-fg-dim, #999);
+  }
+
+  .gradient-stop-row select {
+    flex: 1;
+    background: #1e1e1e;
+    color: #e0e0e0;
+    border: 1px solid rgba(255,255,255,0.2);
+    border-radius: 3px;
+    font-size: 11px;
+    padding: 1px 4px;
+  }
+
+  /* Empty palette state */
+  .empty-palette {
+    font-size: 11px;
+    color: var(--panel-fg-dim, #888);
+    text-align: center;
+    padding: 12px 4px;
+    margin: 0;
   }
 </style>

@@ -72,7 +72,8 @@ impl DrawkovMcp {
             + DrawkovMcp::structure_router()
             + DrawkovMcp::anim_router()
             + DrawkovMcp::palette_router()
-            + DrawkovMcp::macro_router();
+            + DrawkovMcp::macro_router()
+            + DrawkovMcp::export_router();
 
         let prompt_router = crate::prompt::build_prompt_router();
 

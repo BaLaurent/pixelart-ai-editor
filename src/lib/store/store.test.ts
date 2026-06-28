@@ -111,14 +111,14 @@ describe('pixelCache store', () => {
     expect(pixelCache.cels.get(celKey('L1', 0))![0]).toBe(1);
   });
 
-  it('doc-updated dirty path calls get_pixels for the active layer/frame', async () => {
+  it('doc-updated dirty path calls get_cel_pixels for the active layer/frame', async () => {
     // Full refresh first so doc.layers is populated
     await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 7 } });
     mockInvoke.mockClear();
 
     // Dirty rect update
     await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 8, dirty: { x: 0, y: 0, w: 2, h: 2 } } });
-    expect(mockInvoke).toHaveBeenCalledWith('get_pixels', expect.objectContaining({ layer: 0, frame: 0 }));
+    expect(mockInvoke).toHaveBeenCalledWith('get_cel_pixels', expect.objectContaining({ layer: 0, frame: 0 }));
   });
 });
 
