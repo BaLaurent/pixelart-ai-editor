@@ -15,7 +15,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{BlendMode, Color, ColorMode, Coord, TagDirection};
-use crate::model::Palette;
+use crate::model::{Palette, PixelBuffer};
 
 /// A single `(coordinate, color)` entry in a [`Command::SetPixels`] batch.
 ///
@@ -237,6 +237,25 @@ pub enum Command {
         group_id: Option<String>,
     },
 
+    /// Import decoded image pixels as a new layer.
+    ///
+    /// `buffer` is already sized to the document's dimensions (the app layer
+    /// fits / clips the source image before submitting). A new layer is inserted
+    /// above `above` (top of the stack when `None`) and `buffer` is placed on its
+    /// `frame` cel (active frame when `None`). Applied as one atomic, undoable
+    /// command. Constructed only by the native import path, never from JS.
+    ImportLayer {
+        /// New layer name; `None` = the core assigns a default name.
+        name: Option<String>,
+        /// Insert above this layer index; `None` = top of the stack.
+        above: Option<usize>,
+        /// Target frame index; `None` = active frame.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<usize>,
+        /// Canvas-sized pixel buffer to place on the new layer's cel.
+        buffer: PixelBuffer,
+    },
+
     // ── Palette ───────────────────────────────────────────────────────────
     /// Replace the document's entire palette.
     SetPalette { palette: Palette },
@@ -357,6 +376,8 @@ impl Command {
 
             // Cost depends on fill area — unknowable without flood-fill.
             Command::FillBucket { .. } => 0,
+
+            Command::ImportLayer { buffer, .. } => buffer.iter_nonempty().count() as u64,
 
             // All other commands don't directly touch pixel data.
             _ => 0,

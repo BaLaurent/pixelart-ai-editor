@@ -42,23 +42,34 @@ export interface ConsentRequest {
 // Settings
 // ---------------------------------------------------------------------------
 
-export type PortMode = 'random' | 'fixed';
+/** MCP port mode — mirrors the Rust PortMode enum's JSON shape. */
+export type PortMode = 'random' | { fixed: number };
 export type FeedbackVerbosity = 'region' | 'full' | 'diff';
 
-/** MCP / governance settings DTO — mirrors Rust Settings struct fields. */
+/** Default onion-skin parameters — mirrors the Rust OnionSkinDefaults struct. */
+export interface OnionSkinDefaults {
+  /** Whether onion-skin ghosts are shown by default. */
+  enabled: boolean;
+  /** Number of preceding/following frames shown as ghosts. */
+  count: number;
+  /** Ghost opacity in [0, 1]. */
+  opacity: number;
+}
+
+/** MCP / governance settings DTO — mirrors the Rust `Settings` struct exactly. */
 export interface GovernanceSettings {
-  /** Whether the MCP port is random (ephemeral) or fixed. */
+  /** MCP port mode: 'random' (ephemeral) or `{ fixed: <port> }`. */
   port_mode: PortMode;
-  /** Port number used when port_mode === 'fixed'. */
-  port_fixed: number;
-  /** Auto-save debounce interval in milliseconds. */
-  autosave_interval_ms: number;
+  /** Auto-save interval in seconds. 0 = disabled. */
+  autosave_interval_secs: number;
   /** How much context the feedback tool returns. */
   feedback_verbosity: FeedbackVerbosity;
-  /** Default onion-skin state for new documents. */
-  default_onion_skin: boolean;
+  /** Default onion-skin parameters for new documents. */
+  default_onion: OnionSkinDefaults;
   /** Maximum undo history entries kept in memory. */
   history_limit: number;
   /** Whether the user has acknowledged the privacy notice. */
   privacy_acked: boolean;
+  /** User keyboard-shortcut overrides: action id -> canonical key. Absent/empty entry = use default. */
+  keybindings: Record<string, string>;
 }

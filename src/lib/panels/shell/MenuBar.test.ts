@@ -11,7 +11,7 @@ import type { MenuGroup } from './types';
 
 beforeEach(() => cleanup());
 
-function setup() {
+function setup(serverEnabled = false) {
   const fileNew = vi.fn();
   const editUndo = vi.fn();
   const onUndo = vi.fn();
@@ -19,6 +19,8 @@ function setup() {
   const onZoomIn = vi.fn();
   const onZoomOut = vi.fn();
   const onZoomReset = vi.fn();
+  const onToggleServer = vi.fn();
+  const onOpenAiControls = vi.fn();
 
   const menus: MenuGroup[] = [
     { label: 'File', items: [{ label: 'New…', shortcut: 'Ctrl+N', onClick: fileNew }] },
@@ -35,9 +37,12 @@ function setup() {
     onZoomIn,
     onZoomOut,
     onZoomReset,
+    serverEnabled,
+    onToggleServer,
+    onOpenAiControls,
   });
 
-  return { ...utils, fileNew, editUndo, onUndo, onRedo, onZoomIn, onZoomOut, onZoomReset };
+  return { ...utils, fileNew, editUndo, onUndo, onRedo, onZoomIn, onZoomOut, onZoomReset, onToggleServer, onOpenAiControls };
 }
 
 describe('MenuBar', () => {
@@ -85,5 +90,24 @@ describe('MenuBar', () => {
     expect(onRedo).toHaveBeenCalledTimes(1);
     expect(onZoomIn).toHaveBeenCalledTimes(1);
     expect(onZoomOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('reflects a running MCP server and wires the toggle', async () => {
+    const { getByTestId, onToggleServer } = setup(true);
+    const btn = getByTestId('mcp-toggle');
+    expect(btn.getAttribute('aria-pressed')).toBe('true');
+    await fireEvent.click(btn);
+    expect(onToggleServer).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the MCP toggle as off when the server is disabled', () => {
+    const { getByTestId } = setup(false);
+    expect(getByTestId('mcp-toggle').getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('opens AI controls from the top bar', async () => {
+    const { getByRole, onOpenAiControls } = setup();
+    await fireEvent.click(getByRole('button', { name: 'Toggle governance panel' }));
+    expect(onOpenAiControls).toHaveBeenCalledTimes(1);
   });
 });

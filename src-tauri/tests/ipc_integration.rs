@@ -5,7 +5,9 @@
 //! underlying crates.
 
 use drawkov_core::{start_engine_blank, RollbackMode};
-use drawkov_model::{Actor, Color, ColorMode, Command, CommandSink, Coord, DocRead, Settings};
+use drawkov_model::{
+    Actor, Color, ColorMode, Command, CommandSink, Coord, DocRead, PixelBuffer, Settings,
+};
 
 /// Verify that draw_pixel advances the revision and sets the pixel.
 #[test]
@@ -154,6 +156,56 @@ fn new_layer_and_delete_layer_change_count() {
 
     let final_count = engine.snapshot().layers().len();
     assert_eq!(final_count, before, "layer count must return to original");
+}
+
+/// Verify ImportLayer adds a filled top layer that a single undo removes.
+#[test]
+fn import_layer_adds_filled_layer_and_undo_removes_it() {
+    let settings = Settings::default();
+    let (engine, sink, _updates) =
+        start_engine_blank(8, 8, ColorMode::Rgba, None, settings.history_limit);
+
+    let before = engine.snapshot().layers().len();
+
+    let mut buffer = PixelBuffer::new(8, 8);
+    buffer.set(2, 2, [12, 34, 56, 255]);
+    buffer.set(5, 6, [200, 100, 50, 255]);
+
+    let receipt = sink
+        .submit(
+            Actor::Human,
+            Command::ImportLayer {
+                name: Some("ref".into()),
+                above: None,
+                frame: None,
+                buffer,
+            },
+            None,
+        )
+        .expect("import_layer must succeed");
+    assert_eq!(receipt.affected, 2, "affected = non-empty pixel count");
+
+    let snap = engine.snapshot();
+    assert_eq!(snap.layers().len(), before + 1, "layer added");
+    let doc = snap.document();
+    let new_layer_id = doc.layers[doc.layers.len() - 1].id;
+    let cel = doc
+        .cels
+        .iter()
+        .find(|c| c.layer_id == new_layer_id)
+        .expect("new layer cel");
+    assert_eq!(cel.buffer.get(2, 2), Some([12, 34, 56, 255]));
+    assert_eq!(cel.buffer.get(5, 6), Some([200, 100, 50, 255]));
+    drop(snap);
+
+    // One undo removes the entire imported layer.
+    sink.submit(Actor::Human, Command::Undo, None)
+        .expect("undo must succeed");
+    assert_eq!(
+        engine.snapshot().layers().len(),
+        before,
+        "single undo removes the imported layer"
+    );
 }
 
 /// Verify AI rollback reverts AI patches while preserving human patches.

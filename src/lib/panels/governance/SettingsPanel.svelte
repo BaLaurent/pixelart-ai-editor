@@ -3,7 +3,7 @@
   //            feedback verbosity, default onion-skin, history limit.
 
   import { untrack } from 'svelte';
-  import type { GovernanceSettings, PortMode, FeedbackVerbosity } from './types.js';
+  import type { GovernanceSettings, FeedbackVerbosity } from './types.js';
 
   interface Props {
     /** Current settings to display. */
@@ -14,11 +14,35 @@
 
   let { settings, onSettingsChange }: Props = $props();
 
-  // Local working copy; initialized once from props.
-  let local = $state<GovernanceSettings>(untrack(() => ({ ...settings })));
+  // Local working copy; cloned once (incl. nested default_onion) so edits never
+  // mutate the parent's object before emit.
+  let local = $state<GovernanceSettings>(
+    untrack(() => ({ ...settings, default_onion: { ...settings.default_onion } })),
+  );
+
+  const isFixed = $derived(typeof local.port_mode === 'object');
+  const fixedPort = $derived(typeof local.port_mode === 'object' ? local.port_mode.fixed : 33135);
 
   function emit(): void {
-    onSettingsChange({ ...local });
+    onSettingsChange({ ...local, default_onion: { ...local.default_onion } });
+  }
+
+  function setPortMode(value: string): void {
+    local.port_mode =
+      value === 'fixed'
+        ? (typeof local.port_mode === 'object' ? local.port_mode : { fixed: 33135 })
+        : 'random';
+    emit();
+  }
+
+  function setFixedPort(value: number): void {
+    local.port_mode = { fixed: value };
+    emit();
+  }
+
+  function setOnion(enabled: boolean): void {
+    local.default_onion = { ...local.default_onion, enabled };
+    emit();
   }
 </script>
 
@@ -32,18 +56,15 @@
       <select
         id="sp-port-mode"
         class="sp-select"
-        onchange={(e) => {
-          local.port_mode = (e.currentTarget as HTMLSelectElement).value as PortMode;
-          emit();
-        }}
+        onchange={(e) => setPortMode((e.currentTarget as HTMLSelectElement).value)}
       >
-        <option value="random" selected={local.port_mode === 'random'}>Random (ephemeral)</option>
-        <option value="fixed" selected={local.port_mode === 'fixed'}>Fixed</option>
+        <option value="random" selected={!isFixed}>Random (ephemeral)</option>
+        <option value="fixed" selected={isFixed}>Fixed</option>
       </select>
     </div>
 
     <!-- Fixed port number -->
-    <div class="field-row" class:field-row--disabled={local.port_mode !== 'fixed'}>
+    <div class="field-row" class:field-row--disabled={!isFixed}>
       <label class="sp-label" for="sp-port-fixed">Fixed Port</label>
       <input
         id="sp-port-fixed"
@@ -51,27 +72,24 @@
         class="sp-input sp-input--num"
         min="1024"
         max="65535"
-        disabled={local.port_mode !== 'fixed'}
-        value={local.port_fixed}
-        onchange={(e) => {
-          local.port_fixed = parseInt((e.currentTarget as HTMLInputElement).value, 10);
-          emit();
-        }}
+        disabled={!isFixed}
+        value={fixedPort}
+        onchange={(e) => setFixedPort(parseInt((e.currentTarget as HTMLInputElement).value, 10))}
       />
     </div>
 
     <!-- Autosave interval -->
     <div class="field-row">
-      <label class="sp-label" for="sp-autosave">Autosave Interval (ms)</label>
+      <label class="sp-label" for="sp-autosave">Autosave Interval (s)</label>
       <input
         id="sp-autosave"
         type="number"
         class="sp-input sp-input--num"
         min="0"
-        step="1000"
-        value={local.autosave_interval_ms}
+        step="30"
+        value={local.autosave_interval_secs}
         onchange={(e) => {
-          local.autosave_interval_ms = parseInt((e.currentTarget as HTMLInputElement).value, 10);
+          local.autosave_interval_secs = parseInt((e.currentTarget as HTMLInputElement).value, 10);
           emit();
         }}
       />
@@ -107,11 +125,8 @@
         id="sp-onion"
         type="checkbox"
         class="sp-checkbox"
-        checked={local.default_onion_skin}
-        onchange={(e) => {
-          local.default_onion_skin = (e.currentTarget as HTMLInputElement).checked;
-          emit();
-        }}
+        checked={local.default_onion.enabled}
+        onchange={(e) => setOnion((e.currentTarget as HTMLInputElement).checked)}
       />
       <label class="sp-label sp-label--check" for="sp-onion">Default Onion Skin</label>
     </div>

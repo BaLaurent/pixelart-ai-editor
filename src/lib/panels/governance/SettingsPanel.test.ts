@@ -8,12 +8,12 @@ import type { GovernanceSettings } from './types.js';
 
 const DEFAULT: GovernanceSettings = {
   port_mode: 'random',
-  port_fixed: 7443,
-  autosave_interval_ms: 30_000,
+  autosave_interval_secs: 30,
   feedback_verbosity: 'region',
-  default_onion_skin: false,
+  default_onion: { enabled: false, count: 2, opacity: 0.5 },
   history_limit: 100,
   privacy_acked: false,
+  keybindings: {},
 };
 
 // ─── SettingsPanel ────────────────────────────────────────────────────────────
@@ -33,14 +33,14 @@ describe('SettingsPanel – port mode', () => {
     });
     await fireEvent.change(getByLabelText(/port mode/i), { target: { value: 'fixed' } });
     expect(onSettingsChange).toHaveBeenCalledWith(
-      expect.objectContaining({ port_mode: 'fixed' }),
+      expect.objectContaining({ port_mode: { fixed: 33135 } }),
     );
   });
 
   it('emits onSettingsChange with port_mode: "random" when changed back', async () => {
     const onSettingsChange = vi.fn();
     const { getByLabelText } = render(SettingsPanel, {
-      props: { settings: { ...DEFAULT, port_mode: 'fixed' }, onSettingsChange },
+      props: { settings: { ...DEFAULT, port_mode: { fixed: 7443 } }, onSettingsChange },
     });
     await fireEvent.change(getByLabelText(/port mode/i), { target: { value: 'random' } });
     expect(onSettingsChange).toHaveBeenCalledWith(
@@ -57,19 +57,19 @@ describe('SettingsPanel – port mode', () => {
 
   it('Fixed Port input is enabled when port_mode is fixed', () => {
     const { getByLabelText } = render(SettingsPanel, {
-      props: { settings: { ...DEFAULT, port_mode: 'fixed' }, onSettingsChange: vi.fn() },
+      props: { settings: { ...DEFAULT, port_mode: { fixed: 7443 } }, onSettingsChange: vi.fn() },
     });
     expect((getByLabelText(/fixed port/i) as HTMLInputElement).disabled).toBe(false);
   });
 
-  it('emits updated port_fixed when fixed port input changes', async () => {
+  it('emits updated fixed port when the fixed-port input changes', async () => {
     const onSettingsChange = vi.fn();
     const { getByLabelText } = render(SettingsPanel, {
-      props: { settings: { ...DEFAULT, port_mode: 'fixed' }, onSettingsChange },
+      props: { settings: { ...DEFAULT, port_mode: { fixed: 7443 } }, onSettingsChange },
     });
     await fireEvent.change(getByLabelText(/fixed port/i), { target: { value: '8080' } });
     expect(onSettingsChange).toHaveBeenCalledWith(
-      expect.objectContaining({ port_fixed: 8080 }),
+      expect.objectContaining({ port_mode: { fixed: 8080 } }),
     );
   });
 });
@@ -82,14 +82,14 @@ describe('SettingsPanel – autosave interval', () => {
     expect(getByLabelText(/autosave interval/i)).toBeTruthy();
   });
 
-  it('emits onSettingsChange with updated autosave_interval_ms', async () => {
+  it('emits onSettingsChange with updated autosave_interval_secs', async () => {
     const onSettingsChange = vi.fn();
     const { getByLabelText } = render(SettingsPanel, {
       props: { settings: DEFAULT, onSettingsChange },
     });
     await fireEvent.change(getByLabelText(/autosave interval/i), { target: { value: '60000' } });
     expect(onSettingsChange).toHaveBeenCalledWith(
-      expect.objectContaining({ autosave_interval_ms: 60_000 }),
+      expect.objectContaining({ autosave_interval_secs: 60_000 }),
     );
   });
 
@@ -144,25 +144,25 @@ describe('SettingsPanel – default onion-skin', () => {
     expect(getByLabelText(/default onion skin/i)).toBeTruthy();
   });
 
-  it('emits onSettingsChange with default_onion_skin: true when checked', async () => {
+  it('emits default_onion.enabled: true when checked', async () => {
     const onSettingsChange = vi.fn();
     const { getByLabelText } = render(SettingsPanel, {
       props: { settings: DEFAULT, onSettingsChange },
     });
     await fireEvent.click(getByLabelText(/default onion skin/i));
     expect(onSettingsChange).toHaveBeenCalledWith(
-      expect.objectContaining({ default_onion_skin: true }),
+      expect.objectContaining({ default_onion: expect.objectContaining({ enabled: true }) }),
     );
   });
 
-  it('emits onSettingsChange with default_onion_skin: false when unchecked', async () => {
+  it('emits default_onion.enabled: false when unchecked', async () => {
     const onSettingsChange = vi.fn();
     const { getByLabelText } = render(SettingsPanel, {
-      props: { settings: { ...DEFAULT, default_onion_skin: true }, onSettingsChange },
+      props: { settings: { ...DEFAULT, default_onion: { enabled: true, count: 2, opacity: 0.5 } }, onSettingsChange },
     });
     await fireEvent.click(getByLabelText(/default onion skin/i));
     expect(onSettingsChange).toHaveBeenCalledWith(
-      expect.objectContaining({ default_onion_skin: false }),
+      expect.objectContaining({ default_onion: expect.objectContaining({ enabled: false }) }),
     );
   });
 });

@@ -68,6 +68,17 @@ export function pickImportPngPath(): Promise<string | null> {
   }).then(singlePath);
 }
 
+// --- Image-as-layer import -------------------------------------------------
+
+/** Raster formats the backend `import_image_layer` command can decode. */
+const IMAGE_LAYER_FILTERS: FileFilter[] = [
+  { name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'gif', 'webp'] },
+];
+
+export function pickImportImageLayerPath(): Promise<string | null> {
+  return open({ multiple: false, directory: false, filters: IMAGE_LAYER_FILTERS }).then(singlePath);
+}
+
 // --- Image export ----------------------------------------------------------
 
 type ExportFormat = ExportImageArgs['format'];

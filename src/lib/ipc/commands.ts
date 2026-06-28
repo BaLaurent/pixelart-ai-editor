@@ -29,6 +29,7 @@ import {
   CMD_CLOSE_DOCUMENT,
   CMD_RECENT_LIST,
   CMD_IMPORT_PNG,
+  CMD_IMPORT_IMAGE_LAYER,
   CMD_EXPORT_IMAGE,
   CMD_IMPORT_PALETTE,
   CMD_EXPORT_PALETTE,
@@ -96,6 +97,10 @@ export function recentList(): Promise<string[]> {
 
 export function importPng(path: string): Promise<Receipt> {
   return invoke<Receipt>(CMD_IMPORT_PNG, { path });
+}
+
+export function importImageLayer(path: string): Promise<Receipt> {
+  return invoke<Receipt>(CMD_IMPORT_IMAGE_LAYER, { path });
 }
 
 export interface ExportImageArgs {

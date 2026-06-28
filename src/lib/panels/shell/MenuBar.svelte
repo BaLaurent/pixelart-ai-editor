@@ -14,9 +14,21 @@
     onZoomOut: () => void;
     onZoomIn: () => void;
     onZoomReset: () => void;
+    /** Whether the MCP server is currently running (drives the status dot). */
+    serverEnabled?: boolean;
+    /** Flip the MCP server on/off. */
+    onToggleServer?: () => void;
+    /** Open the AI Controls modal. */
+    onOpenAiControls?: () => void;
   }
 
-  let { menus, title, subtitle, zoom, onUndo, onRedo, onZoomOut, onZoomIn, onZoomReset }: Props = $props();
+  let {
+    menus, title, subtitle, zoom,
+    onUndo, onRedo, onZoomOut, onZoomIn, onZoomReset,
+    serverEnabled = false,
+    onToggleServer = () => {},
+    onOpenAiControls = () => {},
+  }: Props = $props();
 
   let openIdx = $state<number | null>(null);
 
@@ -94,6 +106,23 @@
     <button class="qbtn" title="Zoom out" aria-label="Zoom out" onclick={onZoomOut}>−</button>
     <button class="qbtn zoom-label" title="Reset zoom to 100%" aria-label="Reset zoom" onclick={onZoomReset}>{zoomPct}%</button>
     <button class="qbtn" title="Zoom in" aria-label="Zoom in" onclick={onZoomIn}>+</button>
+  </div>
+
+  <div class="gov-cluster">
+    <button
+      class="qbtn mcp-toggle"
+      class:on={serverEnabled}
+      data-testid="mcp-toggle"
+      aria-pressed={serverEnabled}
+      title={serverEnabled ? 'MCP server running — click to stop' : 'MCP server stopped — click to start'}
+      aria-label={serverEnabled ? 'Stop MCP server' : 'Start MCP server'}
+      onclick={onToggleServer}
+    ><span class="mcp-dot" aria-hidden="true"></span>MCP</button>
+    <button
+      class="qbtn ai-controls-btn"
+      aria-label="Toggle governance panel"
+      onclick={onOpenAiControls}
+    >AI Controls</button>
   </div>
 
   <div class="window-controls">
@@ -249,6 +278,32 @@
     background: var(--border-soft, #3b3b44);
     margin: 0 4px;
   }
+
+  .gov-cluster {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 8px;
+    border-left: 1px solid var(--border-soft, #3b3b44);
+  }
+  .mcp-toggle {
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .mcp-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-faint, #66666e);
+    flex-shrink: 0;
+  }
+  .mcp-toggle.on { color: var(--text, #d2d2d7); }
+  .mcp-toggle.on .mcp-dot {
+    background: #3fb950;
+    box-shadow: 0 0 6px rgba(63, 185, 80, 0.6);
+  }
+  .ai-controls-btn { font-size: 11px; }
 
   .menu-backdrop {
     position: fixed;

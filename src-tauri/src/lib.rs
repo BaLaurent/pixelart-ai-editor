@@ -21,7 +21,8 @@ use crate::event_watcher::spawn_update_watcher;
 use crate::ipc::{
     dispatch::submit_command,
     doc_lifecycle::{
-        close_document, export_image, export_palette, import_palette, import_png, new_document,
+        close_document, export_image, export_palette, import_image_layer, import_palette,
+        import_png, new_document,
         open_document, recent_list, save_document, save_document_as,
     },
     governance::{
@@ -105,6 +106,7 @@ pub fn run() {
             close_document,
             recent_list,
             import_png,
+            import_image_layer,
             export_image,
             import_palette,
             export_palette,

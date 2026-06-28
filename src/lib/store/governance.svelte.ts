@@ -27,12 +27,13 @@ export const governance = $state({
   auditEntries: [] as AuditEntry[],
   /** Current governance settings. */
   settings: {
-    port_mode: 'random',
-    port_fixed: 7717,
-    autosave_interval_ms: 30_000,
+    port_mode: { fixed: 33135 },
+    autosave_interval_secs: 300,
     feedback_verbosity: 'region',
-    default_onion_skin: false,
+    default_onion: { enabled: false, count: 2, opacity: 0.5 },
     history_limit: 100,
+    privacy_acked: false,
+    keybindings: {},
   } as GovernanceSettings,
   /** Whether the user has acknowledged the privacy notice. */
   privacyAcked: false,

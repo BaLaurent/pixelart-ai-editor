@@ -330,6 +330,15 @@ fn apply_command_inner(
             let (inv, dir, n) = layers::apply_set_layer_group(doc, layer, group_id)?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
+        Command::ImportLayer {
+            name,
+            above,
+            frame,
+            buffer,
+        } => {
+            let (inv, dir, n) = layers::apply_import_layer(doc, name, above, frame, buffer)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
 
         // ── Palette ─────────────────────────────────────────────────────────
         Command::SetPalette { palette } => {

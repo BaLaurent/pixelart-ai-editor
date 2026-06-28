@@ -41,6 +41,7 @@ import App from './App.svelte';
 import { view } from '$lib/store/view.svelte.js';
 import { selection } from '$lib/store/selection.svelte.js';
 import { setCel } from '$lib/store/pixelCache.svelte.js';
+import { governance } from '$lib/store/governance.svelte.js';
 
 // ---------------------------------------------------------------------------
 // Default invoke stub: return safe empty responses so the app can mount.
@@ -64,8 +65,9 @@ beforeEach(() => {
     if (cmd === 'get_server_status') return { enabled: false, port: null, url: '', token: '' };
     if (cmd === 'get_mcp_token') return 'persisted-token-1234567890';
     if (cmd === 'settings_get') return {
-      port_mode: 'random', port_fixed: 7717, autosave_interval_ms: 30000,
-      feedback_verbosity: 'region', default_onion_skin: false, history_limit: 100,
+      port_mode: { fixed: 33135 }, autosave_interval_secs: 300,
+      feedback_verbosity: 'region', default_onion: { enabled: false, count: 2, opacity: 0.5 },
+      history_limit: 100, privacy_acked: false, keybindings: {},
     };
     if (cmd === 'get_pixels') return new Array(16 * 16 * 4).fill(0);
     return undefined;
@@ -176,6 +178,85 @@ describe('Tool → IPC round-trip', () => {
       (args: unknown[]) => args[0] === 'submit_command' && cmdTypeOf(args) === 'undo',
     );
     expect(undoCalls.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('Tool keyboard shortcuts', () => {
+  afterEach(() => {
+    view.activeTool = 'pencil';
+    governance.settings.keybindings = {};
+    view.brush = { ...view.brush, filled: false, pattern: null };
+  });
+
+  it('"e" selects the eraser', async () => {
+    render(App);
+    view.activeTool = 'pencil';
+    await fireEvent.keyDown(window, { key: 'e', bubbles: true });
+    expect(view.activeTool).toBe('eraser');
+  });
+
+  it('"p" selects the pencil', async () => {
+    render(App);
+    view.activeTool = 'eraser';
+    await fireEvent.keyDown(window, { key: 'p', bubbles: true });
+    expect(view.activeTool).toBe('pencil');
+  });
+
+  it('"o" selects the ellipse (a shape tool)', async () => {
+    render(App);
+    view.activeTool = 'pencil';
+    await fireEvent.keyDown(window, { key: 'o', bubbles: true });
+    expect(view.activeTool).toBe('ellipse');
+  });
+
+  it('a Shift combo is a distinct binding, not the plain key', async () => {
+    render(App);
+    view.activeTool = 'pencil';
+    await fireEvent.keyDown(window, { key: 'G', shiftKey: true, bubbles: true });
+    expect(view.activeTool).toBe('pencil'); // Shift+G is unbound; bucket is plain G
+    await fireEvent.keyDown(window, { key: 'g', bubbles: true });
+    expect(view.activeTool).toBe('bucket');
+  });
+
+  it('ignores a shortcut key combined with Ctrl', async () => {
+    render(App);
+    view.activeTool = 'pencil';
+    await fireEvent.keyDown(window, { key: 'e', ctrlKey: true, bubbles: true });
+    expect(view.activeTool).toBe('pencil');
+  });
+
+  it('does not switch tools while typing in a text input', async () => {
+    render(App);
+    view.activeTool = 'pencil';
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    input.focus();
+    await fireEvent.keyDown(input, { key: 'e', bubbles: true });
+    expect(view.activeTool).toBe('pencil');
+    input.remove();
+  });
+
+  it('a custom override fires its action ("X" -> eraser)', async () => {
+    governance.settings.keybindings = { 'tool.eraser': 'X' };
+    render(App);
+    view.activeTool = 'pencil';
+    await fireEvent.keyDown(window, { key: 'x', bubbles: true });
+    expect(view.activeTool).toBe('eraser');
+  });
+
+  it('"F" toggles the fill option', async () => {
+    render(App);
+    view.brush = { ...view.brush, filled: false };
+    await fireEvent.keyDown(window, { key: 'f', bubbles: true });
+    expect(view.brush.filled).toBe(true);
+  });
+
+  it('"3" selects the dots pattern', async () => {
+    render(App);
+    view.brush = { ...view.brush, pattern: null };
+    await fireEvent.keyDown(window, { key: '3', bubbles: true });
+    expect(view.brush.pattern).toBe('dots');
   });
 });
 
@@ -436,5 +517,29 @@ describe('Selection move + paste', () => {
 
     expect(emitted('clear_selection').length).toBeGreaterThanOrEqual(1);
     expect(emitted('move_selection')).toHaveLength(0);
+  });
+});
+
+describe('Brush cursor visibility', () => {
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  it('hides the OS cursor only while the pointer is over the document grid', async () => {
+    const { getByTestId } = render(App);
+    await settle();
+    // Pin the view so client px map 1:1 to canvas px (jsdom rect is all-zeros).
+    view.zoom = 1;
+    view.panX = 0;
+    view.panY = 0;
+    view.activeTool = 'pencil';
+    const canvas = getByTestId('draw-canvas') as HTMLCanvasElement;
+
+    // Over the 16×16 document → custom brush cursor is drawn, OS cursor hidden.
+    await fireEvent.pointerMove(canvas, { clientX: 4, clientY: 4, buttons: 0, pointerId: 1 });
+    expect(canvas.classList.contains('cursor-hidden')).toBe(true);
+
+    // In the gray margin outside the document → no custom cursor is drawn, so the
+    // OS cursor must reappear instead of vanishing.
+    await fireEvent.pointerMove(canvas, { clientX: 30, clientY: 30, buttons: 0, pointerId: 1 });
+    expect(canvas.classList.contains('cursor-hidden')).toBe(false);
   });
 });

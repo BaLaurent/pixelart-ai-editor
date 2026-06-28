@@ -19,6 +19,7 @@ import {
   pickOpenDocumentPath,
   pickSaveDocumentPath,
   pickImportPngPath,
+  pickImportImageLayerPath,
   pickExportImagePath,
   pickImportPalettePath,
   pickExportPalettePath,
@@ -58,6 +59,26 @@ describe('pickImportPngPath', () => {
     mockOpen.mockResolvedValue('/x.png');
     expect(await pickImportPngPath()).toBe('/x.png');
     expect(mockOpen.mock.calls[0][0].filters[0].extensions).toEqual(['png']);
+  });
+});
+
+describe('pickImportImageLayerPath', () => {
+  it('filters to common raster image formats', async () => {
+    mockOpen.mockResolvedValue('/ref.jpg');
+    expect(await pickImportImageLayerPath()).toBe('/ref.jpg');
+    expect(mockOpen.mock.calls[0][0].filters[0].extensions).toEqual([
+      'png',
+      'jpg',
+      'jpeg',
+      'bmp',
+      'gif',
+      'webp',
+    ]);
+  });
+
+  it('returns null when the dialog is cancelled', async () => {
+    mockOpen.mockResolvedValue(null);
+    expect(await pickImportImageLayerPath()).toBeNull();
   });
 });
 

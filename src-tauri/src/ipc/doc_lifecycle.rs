@@ -8,11 +8,13 @@ use tauri::{AppHandle, State};
 use drawkov_core::{create_initial_document, start_engine, start_engine_blank};
 use drawkov_format_native::{
     export_gif as format_export_gif, export_png as format_export_png,
-    export_spritesheet as format_export_spritesheet, import_png as format_import_png, read_ase,
+    export_spritesheet as format_export_spritesheet,
+    import_image_layer_buffer as format_import_image_layer_buffer, import_png as format_import_png,
+    read_ase,
     read_drawkov, read_gpl, read_pal, read_png_palette, write_ase, write_drawkov, write_gpl,
     write_pal, write_png_palette,
 };
-use drawkov_model::{ColorMode, CommandSink, DocInfo, DocRead, Palette};
+use drawkov_model::{Actor, ColorMode, Command, CommandSink, DocInfo, DocRead, Palette, Receipt};
 use drawkov_persistence::RecentProject;
 
 use crate::error::IpcError;
@@ -224,6 +226,41 @@ pub fn import_png(
     do_swap_engine(&state, &app, engine, sink, updates);
     *state.current_path.write() = None;
     Ok(info)
+}
+
+/// Import an image file as a new layer in the current document.
+///
+/// Supports any raster format the `image` crate can decode (`.png`, `.jpg`,
+/// `.jpeg`, `.bmp`, `.gif`, `.webp`, …). The image is fitted to the canvas
+/// (downscaled to fit, centred, clipped), converted to the document's colour
+/// mode, and placed on a new top layer. Undoable as a single step.
+#[tauri::command]
+pub fn import_image_layer(state: State<AppState>, path: String) -> Result<Receipt, IpcError> {
+    let p = PathBuf::from(&path);
+    let buffer = {
+        let handles = state.engine_handles.load();
+        let snap = handles.engine.snapshot();
+        let doc = snap.document();
+        format_import_image_layer_buffer(
+            &p,
+            doc.width,
+            doc.height,
+            doc.color_mode,
+            &doc.palette.colors,
+        )
+        .map_err(|e| IpcError::from(format!("import_image_layer: {e}")))?
+    };
+    let name = p.file_stem().and_then(|s| s.to_str()).map(|s| s.to_owned());
+    let cmd = Command::ImportLayer {
+        name,
+        above: None,
+        frame: None,
+        buffer,
+    };
+    state
+        .app_sink
+        .submit(Actor::Human, cmd, None)
+        .map_err(Into::into)
 }
 
 /// Export the current document to a file.

@@ -75,6 +75,7 @@ export const CMD_SAVE_DOCUMENT_AS = 'save_document_as' as const;
 export const CMD_CLOSE_DOCUMENT = 'close_document' as const;
 export const CMD_RECENT_LIST = 'recent_list' as const;
 export const CMD_IMPORT_PNG = 'import_png' as const;
+export const CMD_IMPORT_IMAGE_LAYER = 'import_image_layer' as const;
 /** Payload picks format (png/gif/spritesheet/ora/aseprite), path, and scale. */
 export const CMD_EXPORT_IMAGE = 'export_image' as const;
 export const CMD_IMPORT_PALETTE = 'import_palette' as const;

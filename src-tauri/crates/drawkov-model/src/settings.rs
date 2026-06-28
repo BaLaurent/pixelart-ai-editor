@@ -54,6 +54,10 @@ pub struct Settings {
     /// Whether the user has acknowledged the privacy notice.
     #[serde(default)]
     pub privacy_acked: bool,
+    /// User keyboard-shortcut overrides: action id -> canonical key string.
+    /// Empty by default (built-in defaults apply); only overrides are stored.
+    #[serde(default)]
+    pub keybindings: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -71,6 +75,7 @@ impl Default for Settings {
             },
             history_limit: 100,
             privacy_acked: false,
+            keybindings: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -128,5 +133,25 @@ mod tests {
     #[test]
     fn default_history_limit_is_nonzero() {
         assert!(Settings::default().history_limit > 0);
+    }
+
+    #[test]
+    fn keybindings_default_empty_and_round_trip() {
+        let mut s = Settings::default();
+        assert!(s.keybindings.is_empty());
+        s.keybindings.insert("tool.eraser".into(), "X".into());
+        let json = serde_json::to_string(&s).unwrap();
+        let s2: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(s, s2);
+        assert_eq!(s2.keybindings.get("tool.eraser").map(String::as_str), Some("X"));
+    }
+
+    #[test]
+    fn legacy_settings_without_keybindings_default_empty() {
+        // Settings persisted before this field existed must still load, with an
+        // empty keybindings map (built-in defaults apply).
+        let json = r#"{"port_mode":{"fixed":33135},"autosave_interval_secs":300,"feedback_verbosity":"region","default_onion":{"enabled":false,"count":2,"opacity":0.5},"history_limit":100,"privacy_acked":true}"#;
+        let s: Settings = serde_json::from_str(json).unwrap();
+        assert!(s.keybindings.is_empty());
     }
 }

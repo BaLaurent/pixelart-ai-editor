@@ -69,6 +69,7 @@ pub const CMD_SAVE_DOCUMENT_AS: &str = "save_document_as";
 pub const CMD_CLOSE_DOCUMENT: &str = "close_document";
 pub const CMD_RECENT_LIST: &str = "recent_list";
 pub const CMD_IMPORT_PNG: &str = "import_png";
+pub const CMD_IMPORT_IMAGE_LAYER: &str = "import_image_layer";
 pub const CMD_EXPORT_IMAGE: &str = "export_image";
 pub const CMD_IMPORT_PALETTE: &str = "import_palette";
 pub const CMD_EXPORT_PALETTE: &str = "export_palette";

@@ -98,6 +98,77 @@ pub fn apply_new_layer(
     Ok((inv, dir, 1))
 }
 
+// ─── ImportLayer ─────────────────────────────────────────────────────────────
+
+/// Insert a new layer pre-filled with `buffer` (a canvas-sized image import).
+///
+/// `buffer` must match the document dimensions. The new layer is inserted above
+/// `above` (top of the stack when `None`) and `buffer` is placed on the cel for
+/// the target `frame` (active frame when `None`). Sets `doc.active_layer` to the
+/// new layer. Produces one Meta patch (layers + cels) so undo removes the layer
+/// and its pixels together.
+pub fn apply_import_layer(
+    doc: &mut Document,
+    name: Option<String>,
+    above: Option<usize>,
+    frame: Option<usize>,
+    buffer: PixelBuffer,
+) -> Result<(Patch, Patch, u64), CoreError> {
+    if let Some(idx) = above {
+        validate::validate_layer_exists(idx, doc)?;
+    }
+    let frame_idx = frame.unwrap_or(doc.active_frame);
+    let frame_id = doc
+        .frames
+        .get(frame_idx)
+        .ok_or_else(|| CoreError::NotFound(format!("frame {frame_idx}")))?
+        .id;
+
+    let (bw, bh) = buffer.dims();
+    if bw != doc.width || bh != doc.height {
+        return Err(CoreError::InvalidParams(format!(
+            "import buffer {bw}×{bh} does not match document {}×{}",
+            doc.width, doc.height
+        )));
+    }
+
+    let inv = snap_inv(doc);
+
+    let insert_pos = match above {
+        Some(idx) => idx + 1,
+        None => doc.layers.len(),
+    };
+    let layer_name = name.unwrap_or_else(|| format!("Layer {}", doc.layers.len() + 1));
+    let layer_id = Uuid::new_v4();
+    doc.layers.insert(
+        insert_pos,
+        Layer {
+            id: layer_id,
+            z_order: insert_pos as i32,
+            name: layer_name,
+            opacity: 1.0,
+            blend_mode: BlendMode::Normal,
+            visible: true,
+            locked: false,
+            group_id: None,
+        },
+    );
+    normalize_z_orders(doc);
+    doc.active_layer = insert_pos;
+
+    let affected = buffer.iter_nonempty().count() as u64;
+    doc.cels.push(Cel {
+        id: Uuid::new_v4(),
+        frame_id,
+        layer_id,
+        linked_cel_id: None,
+        buffer,
+    });
+
+    let dir = snap_dir(doc);
+    Ok((inv, dir, affected))
+}
+
 // ─── DeleteLayer ───────────────────────────────────────────────────────────
 
 /// Delete a layer and all its cels.
@@ -731,5 +802,54 @@ mod tests {
         let mut doc = make_two_layer_doc();
         let (_, _, n) = apply_set_layer_visible(&mut doc, 0, false).unwrap();
         assert_eq!(n, 1, "set_layer_visible must report 1 structural unit affected");
+    }
+
+    // TC-LAYER-20: ImportLayer adds a filled top layer; undo restores prior state.
+    #[test]
+    fn import_layer_adds_filled_layer_and_undo_restores() {
+        let mut doc = make_two_layer_doc(); // 8×8, RGBA, 2 layers
+        let layers_before = doc.layers.len();
+        let cels_before = doc.cels.len();
+
+        let mut buffer = PixelBuffer::new(8, 8);
+        buffer.set(2, 3, [10, 20, 30, 255]);
+        buffer.set(4, 5, [40, 50, 60, 255]);
+
+        let (inv, _dir, affected) =
+            apply_import_layer(&mut doc, Some("photo".into()), None, None, buffer).unwrap();
+
+        // New layer added on top, active, named, and its cel carries the pixels.
+        assert_eq!(doc.layers.len(), layers_before + 1);
+        assert_eq!(doc.active_layer, layers_before);
+        assert_eq!(doc.layers[layers_before].name, "photo");
+        assert_eq!(affected, 2, "affected = non-empty pixel count");
+
+        let new_layer_id = doc.layers[layers_before].id;
+        let cel = doc
+            .cels
+            .iter()
+            .find(|c| c.layer_id == new_layer_id)
+            .expect("new layer cel");
+        assert_eq!(cel.buffer.get(2, 3), Some([10, 20, 30, 255]));
+        assert_eq!(cel.buffer.get(4, 5), Some([40, 50, 60, 255]));
+
+        // Undo via the inverse meta patch removes the layer and its cel together.
+        use crate::history::apply_history_patch;
+        use crate::state::EditorState;
+        let mut editor = EditorState::default();
+        apply_history_patch(&mut doc, &mut editor, &inv).unwrap();
+        assert_eq!(doc.layers.len(), layers_before);
+        assert_eq!(doc.cels.len(), cels_before);
+    }
+
+    // TC-LAYER-21: ImportLayer rejects a buffer whose dimensions differ from the doc.
+    #[test]
+    fn import_layer_rejects_mismatched_buffer_dims() {
+        let mut doc = make_two_layer_doc(); // 8×8
+        let buffer = PixelBuffer::new(4, 4);
+        assert!(matches!(
+            apply_import_layer(&mut doc, None, None, None, buffer),
+            Err(CoreError::InvalidParams(_))
+        ));
     }
 }

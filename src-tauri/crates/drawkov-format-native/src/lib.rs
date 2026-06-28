@@ -10,6 +10,7 @@
 //! |---|---|
 //! | [`write_drawkov`] / [`read_drawkov`] | Atomic `.drawkov` ZIP container |
 //! | [`export_png`] / [`import_png`] | Raster PNG |
+//! | [`import_image_layer_buffer`] | Fit any raster image into a canvas-sized buffer for layer import |
 //! | [`export_gif`] | Animated GIF (all frames, per-frame duration) |
 //! | [`export_spritesheet`] | Horizontal spritesheet PNG + JSON sidecar |
 //! | [`read_pal`] / [`write_pal`] / [`write_riff_pal`] | JASC or RIFF `.pal` palette |
@@ -29,7 +30,7 @@ pub use palette::{
     read_ase, read_gpl, read_pal, read_png_palette, write_ase, write_gpl, write_pal,
     write_png_palette, write_riff_pal,
 };
-pub use png::{export_png, import_png};
+pub use png::{export_png, import_image_layer_buffer, import_png};
 pub use sheet::export_spritesheet;
 
 // ─── Error ────────────────────────────────────────────────────────────────────

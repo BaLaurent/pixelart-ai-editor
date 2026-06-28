@@ -28,9 +28,9 @@
   import { selection }    from '$lib/store/selection.svelte.js';
 
   // --- IPC -------------------------------------------------------------------
-  import { submitCommand, getServerStatus, getMcpToken, setMcpToken, regenerateMcpToken, settingsGet, settingsSet, panicStop, ackPrivacy, mcpSetEnabled, consentGrant, consentDeny, consentRevoke, consentEscalate, auditQuery, exportImage, importPalette, exportPalette, newDocument, openDocument, saveDocument, saveDocumentAs, importPng } from '$lib/ipc/commands.js';
+  import { submitCommand, getServerStatus, getMcpToken, setMcpToken, regenerateMcpToken, settingsGet, settingsSet, panicStop, ackPrivacy, mcpSetEnabled, consentGrant, consentDeny, consentRevoke, consentEscalate, auditQuery, exportImage, importPalette, exportPalette, newDocument, openDocument, saveDocument, saveDocumentAs, importPng, importImageLayer } from '$lib/ipc/commands.js';
   import { registerEventListeners, refreshDocument, loadAllCels } from '$lib/ipc/events.js';
-  import { pickOpenDocumentPath, pickSaveDocumentPath, pickImportPngPath, pickExportImagePath, pickImportPalettePath, pickExportPalettePath } from '$lib/ipc/dialogs.js';
+  import { pickOpenDocumentPath, pickSaveDocumentPath, pickImportPngPath, pickImportImageLayerPath, pickExportImagePath, pickImportPalettePath, pickExportPalettePath } from '$lib/ipc/dialogs.js';
 
   // --- Renderer ---------------------------------------------------------------
   import { Renderer, DEFAULT_ONION_PARAMS, fitView, renderOverlay } from '$lib/render/index.js';
@@ -49,9 +49,12 @@
   import type { SelectGesture } from '$lib/tools/select.js';
   import { PanTool      } from '$lib/tools/pan.js';
   import { MoveTool     } from '$lib/tools/move.js';
-  import type { ToolHandler, ToolCtx, ViewState as ToolViewState, SelectionPreview } from '$lib/tools/types.js';
+  import type { ToolHandler, ToolCtx, ViewState as ToolViewState, SelectionPreview, BrushPattern } from '$lib/tools/types.js';
   import type { ToolName } from '$lib/tools/registry.js';
   import { TOOLS } from '$lib/tools/registry.js';
+  import { buildKeyMap } from '$lib/shortcuts/actions.js';
+  import { eventToKey } from '$lib/shortcuts/keys.js';
+  import KeyboardShortcutsDialog from '$lib/panels/shortcuts/KeyboardShortcutsDialog.svelte';
 
   // --- Cursor overlay deps ---------------------------------------------------
   import { mapPointerToCoord, mapPointerToCanvas } from '$lib/tools/viewMapping.js';
@@ -85,6 +88,38 @@
     move:         new MoveTool(),
     pan:          new PanTool(),
   };
+
+  /** True when keystrokes should reach a focused text field instead of acting as shortcuts. */
+  function isEditableTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+  }
+
+  /** Switch the active tool, cancelling any in-progress gesture/preview first. */
+  function selectTool(name: ToolName): void {
+    if (name === view.activeTool) return;
+    toolHandlers[view.activeTool].cancel();
+    view.activeTool = name;
+    updateLiveStroke();
+    updateSelectionPreview();
+  }
+
+  /** Run a bound editor action by id (tool select / option toggle / pattern set). */
+  function runAction(id: string): void {
+    if (id.startsWith('tool.')) {
+      selectTool(id.slice(5) as ToolName);
+    } else if (id.startsWith('option.')) {
+      const field = id.slice(7) as 'filled' | 'dithering' | 'invert' | 'contiguous' | 'contact';
+      view.brush = { ...view.brush, [field]: !view.brush[field] };
+    } else if (id.startsWith('pattern.')) {
+      const name = id.slice(8);
+      view.brush = { ...view.brush, pattern: name === 'solid' ? null : (name as BrushPattern) };
+    }
+  }
+
+  /** Canonical key → action id, recomputed when the user's overrides change. */
+  const keyMap = $derived(buildKeyMap(governance.settings.keybindings ?? {}));
 
   // ---------------------------------------------------------------------------
   // Canvas / renderer
@@ -143,6 +178,9 @@
 
   /** Governance side-panel visibility toggle. */
   let showGovernance = $state(false);
+
+  /** Keyboard-shortcuts configuration dialog visibility. */
+  let showShortcuts = $state(false);
 
   // ---------------------------------------------------------------------------
   // Derived view state for the renderer.
@@ -627,6 +665,8 @@
   }
 
   function onKeyDown(e: KeyboardEvent): void {
+    // While the shortcut-config dialog is open, it owns the keyboard.
+    if (showShortcuts) return;
     if (e.key === 'Escape') {
       panState = null;
       // Cancel an in-progress move drag (restore source, keep the selection).
@@ -676,6 +716,12 @@
     } else if (selection.active && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       e.preventDefault();
       nudgeSelection(e.key);
+    } else if (!isEditableTarget(e.target)) {
+      const action = keyMap.get(eventToKey(e));
+      if (action) {
+        e.preventDefault();
+        runAction(action);
+      }
     }
   }
 
@@ -1058,6 +1104,11 @@
     if (!path) return;
     importPng(path).then(reloadDocument).catch(console.error);
   }
+  async function fileImportImageLayer(): Promise<void> {
+    const path = await pickImportImageLayerPath();
+    if (!path) return;
+    importImageLayer(path).then(reloadDocument).catch(console.error);
+  }
   async function fileExportPng(): Promise<void> {
     const path = await pickExportImagePath('png', doc.info?.name ?? 'export');
     if (!path) return;
@@ -1075,11 +1126,13 @@
       { label: 'Save',        shortcut: 'Ctrl+S', onClick: fileSave },
       { label: 'Save As…',    onClick: fileSaveAs, separatorAfter: true },
       { label: 'Import PNG…', onClick: fileImportPng },
+      { label: 'Import as Layer…', onClick: fileImportImageLayer },
       { label: 'Export PNG…', onClick: fileExportPng },
     ] },
     { label: 'Edit', items: [
       { label: 'Undo', shortcut: 'Ctrl+Z', onClick: doUndo },
-      { label: 'Redo', shortcut: 'Ctrl+Y', onClick: doRedo },
+      { label: 'Redo', shortcut: 'Ctrl+Y', onClick: doRedo, separatorAfter: true },
+      { label: 'Keyboard Shortcuts…', onClick: () => { showShortcuts = true; } },
     ] },
     { label: 'View', items: [
       { label: 'Zoom In',          shortcut: '+',    onClick: zoomIn },
@@ -1134,6 +1187,51 @@
 <!-- New-sprite dialog (modal) -->
 <NewSpriteDialog open={showNewDialog} onCreate={createDocument} onCancel={() => { showNewDialog = false; }} />
 
+<!-- Keyboard-shortcuts configuration dialog (modal) -->
+<KeyboardShortcutsDialog
+  open={showShortcuts}
+  bindings={governance.settings.keybindings ?? {}}
+  onSave={(b) => { showShortcuts = false; onSettingsChange({ ...governance.settings, keybindings: b }); }}
+  onCancel={() => { showShortcuts = false; }}
+/>
+
+<!-- AI Controls (governance) modal -->
+{#if showGovernance}
+  <div class="ai-controls-overlay" role="dialog" aria-modal="true" aria-label="AI Controls">
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="ai-controls-backdrop" onclick={() => { showGovernance = false; }}></div>
+    <section class="ai-controls-modal" data-testid="governance-panel">
+      <header class="ai-controls-head">
+        <h2>AI Controls</h2>
+        <button class="ai-controls-close" aria-label="Close AI Controls" onclick={() => { showGovernance = false; }}>×</button>
+      </header>
+      <div class="ai-controls-body">
+        <ServerPanel
+          server_enabled={governance.serverEnabled}
+          token={governance.serverToken}
+          url={governance.serverUrl}
+          {onToggleServer}
+          {onSetToken}
+          {onRegenerateToken}
+        />
+        <AuditViewer
+          entries={governance.auditEntries}
+          {onPanic}
+        />
+        <SettingsPanel
+          settings={governance.settings}
+          {onSettingsChange}
+        />
+        <PrivacyNotice
+          text_only={governance.textOnly}
+          {onTextOnlyChange}
+        />
+      </div>
+    </section>
+  </div>
+{/if}
+
 <div class="app-shell">
   <MenuBar
     {menus}
@@ -1145,12 +1243,15 @@
     onZoomOut={zoomOut}
     onZoomIn={zoomIn}
     onZoomReset={zoomReset}
+    serverEnabled={governance.serverEnabled}
+    onToggleServer={onToggleServer}
+    onOpenAiControls={toggleAiControls}
   />
 <!-- Main editor layout -->
 <div class="editor" data-testid="editor">
   <!-- Left: tool sidebar -->
   <aside class="sidebar-left" data-testid="sidebar-left">
-    <Toolbar activeTool={view.activeTool} onToolChange={(t) => { view.activeTool = t; }} />
+    <Toolbar activeTool={view.activeTool} onToolChange={selectTool} />
     <BrushSettings activeTool={view.activeTool} settings={view.brush} onSettingsChange={(s) => { view.brush = s; }} />
   </aside>
 
@@ -1159,7 +1260,7 @@
     <canvas
       bind:this={canvas}
       class="draw-canvas"
-      class:cursor-hidden={(view.activeTool === 'pencil' || view.activeTool === 'eraser') && !panState}
+      class:cursor-hidden={(view.activeTool === 'pencil' || view.activeTool === 'eraser') && !panState && cursorCoord !== null}
       class:cursor-grab={view.activeTool === 'pan' && !panState}
       class:cursor-grabbing={panState !== null || (moveGesture?.dragging ?? false)}
       class:cursor-move={view.activeTool === 'move' && !panState && !moveGesture?.dragging}
@@ -1210,40 +1311,6 @@
       />
     </DockPanel>
 
-    <!-- Governance toggle -->
-    <button
-      class="gov-toggle"
-      aria-label="Toggle governance panel"
-      aria-pressed={showGovernance}
-      onclick={() => { showGovernance = !showGovernance; }}
-    >
-      AI Controls
-    </button>
-
-    {#if showGovernance}
-      <section class="governance-panel" data-testid="governance-panel">
-        <ServerPanel
-          server_enabled={governance.serverEnabled}
-          token={governance.serverToken}
-          url={governance.serverUrl}
-          {onToggleServer}
-          {onSetToken}
-          {onRegenerateToken}
-        />
-        <AuditViewer
-          entries={governance.auditEntries}
-          {onPanic}
-        />
-        <SettingsPanel
-          settings={governance.settings}
-          {onSettingsChange}
-        />
-        <PrivacyNotice
-          text_only={governance.textOnly}
-          {onTextOnlyChange}
-        />
-      </section>
-    {/if}
   </aside>
 </div>
 
@@ -1365,36 +1432,78 @@
   }
   .layers-dock :global(.layers-panel) { width: 100%; }
 
-  .gov-toggle {
+  .ai-controls-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 900;
     display: flex;
-    align-items: center;
-    width: 100%;
-    height: var(--header-h, 27px);
-    padding: 0 8px;
-    background: linear-gradient(var(--header-bg-2, #3a3a42), var(--header-bg, #323239));
-    border: none;
-    border-bottom: 1px solid var(--border, #141417);
-    color: var(--text-muted, #8a8a93);
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
-    cursor: pointer;
-    text-align: left;
-    flex-shrink: 0;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 48px 16px;
+    overflow-y: auto;
   }
 
-  .gov-toggle:hover { color: var(--text, #d2d2d7); }
+  .ai-controls-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+  }
 
-  .gov-toggle[aria-pressed='true'] { color: var(--accent, #5293d6); }
+  .ai-controls-modal {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    width: 420px;
+    max-width: 100%;
+    max-height: calc(100dvh - 96px);
+    background: var(--panel-bg-2, #2e2e34);
+    border: 1px solid var(--border, #141417);
+    border-radius: 8px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+    overflow: hidden;
+  }
 
-  .governance-panel {
+  .ai-controls-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border, #141417);
+    background: linear-gradient(var(--header-bg-2, #3a3a42), var(--header-bg, #323239));
+  }
+
+  .ai-controls-head h2 {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text, #d2d2d7);
+  }
+
+  .ai-controls-close {
+    width: 26px;
+    height: 26px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: none;
+    border: none;
+    border-radius: 4px;
+    color: var(--text-muted, #8a8a93);
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .ai-controls-close:hover { background: var(--btn-hover, #43434c); color: var(--text, #d2d2d7); }
+
+  .ai-controls-body {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 8px;
-    background: var(--panel-bg, #26262b);
-    flex-shrink: 0;
+    padding: 12px;
+    overflow-y: auto;
   }
 
   .timeline-bar {

@@ -20,6 +20,7 @@ import {
   closeDocument,
   recentList,
   importPng,
+  importImageLayer,
   exportImage,
   importPalette,
   exportPalette,
@@ -96,6 +97,11 @@ describe('lifecycle commands', () => {
   it('importPng passes path', async () => {
     await importPng('/tmp/sprite.png');
     expect(mockInvoke).toHaveBeenCalledWith('import_png', { path: '/tmp/sprite.png' });
+  });
+
+  it('importImageLayer passes path', async () => {
+    await importImageLayer('/tmp/ref.jpg');
+    expect(mockInvoke).toHaveBeenCalledWith('import_image_layer', { path: '/tmp/ref.jpg' });
   });
 
   it('exportImage passes all args', async () => {
@@ -222,13 +228,13 @@ describe('governance commands', () => {
 
   it('settingsSet passes settings object', async () => {
     const s: GovernanceSettings = {
-      port_mode: 'fixed',
-      port_fixed: 7717,
-      autosave_interval_ms: 10_000,
+      port_mode: { fixed: 7717 },
+      autosave_interval_secs: 10,
       feedback_verbosity: 'full',
-      default_onion_skin: true,
+      default_onion: { enabled: true, count: 2, opacity: 0.5 },
       history_limit: 200,
       privacy_acked: false,
+      keybindings: {},
     };
     await settingsSet(s);
     expect(mockInvoke).toHaveBeenCalledWith('settings_set', { settings: s });
