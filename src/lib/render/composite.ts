@@ -220,7 +220,18 @@ export class GLCompositor {
     this.fboA = createFbo(gl, docWidth, docHeight);
     this.fboB = createFbo(gl, docWidth, docHeight);
 
-    this.fboProj = buildProjectionMatrix({ zoom: 1, panX: 0, panY: 0 }, docWidth, docHeight);
+    // FBO-space projection mapping doc pixels [0,docW]×[0,docH] → clip [-1,1].
+    // Deliberately NOT Y-flipped: the FBO is an intermediate doc-space target
+    // and the final screen blit applies the Y-flip (via screenProj).  Using a
+    // flipped projection here too would net one extra flip, rendering cels
+    // upside-down relative to the top-left-origin pointer mapping.
+    // prettier-ignore
+    this.fboProj = new Float32Array([
+      2 / docWidth, 0,             0, 0,
+      0,            2 / docHeight, 0, 0,
+      0,            0,             1, 0,
+      -1,           -1,            0, 1,
+    ]);
 
     // Dynamic tile quad VBO (updated per draw with bufferSubData).
     // Attribute locations 0 (a_pos) and 1 (a_uv) match the layout qualifiers
@@ -416,6 +427,11 @@ export class GLCompositor {
   ): void {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    // compositeFrame() leaves the viewport sized to the doc-space FBO
+    // (docWidth × docHeight); restore the full drawing-buffer viewport so the
+    // composited document blits across the whole canvas, not a doc-sized
+    // bottom-left corner.
+    gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
 
     if (tint !== null) {
       // Use the composite shader to apply tinting: render as an onion layer

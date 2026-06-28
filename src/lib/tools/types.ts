@@ -19,13 +19,15 @@ export interface ViewState {
   rect: { left: number; top: number; width: number; height: number };
 }
 
-export type BrushPattern = 'checkerboard' | 'dots' | 'horizontal' | 'vertical' | 'diagonal';
+export type BrushPattern = 'checkerboard' | 'dots' | 'horizontal' | 'vertical' | 'diagonal_down' | 'diagonal_up';
 
 export interface BrushSettings {
   /** Pixel brush radius. 1 = single pixel, 2 = small circle, etc. */
   size: number;
   dithering: boolean;
   pattern: BrushPattern | null;
+  /** When true, the pattern mask is inverted (paints the cells it would otherwise skip). */
+  invert: boolean;
 }
 
 export interface PointerEventData {
@@ -67,6 +69,14 @@ export interface ShapePreview {
   points?: Coord[];
 }
 
+/** Live selection feedback emitted by select tools during a drag. */
+export interface SelectionPreview {
+  /** Rectangular marquee (rect mode), corners inclusive. */
+  rect?: { from: Coord; to: Coord };
+  /** Freehand lasso path in canvas pixels. */
+  path?: Coord[];
+}
+
 /** Common interface that every tool handler implements. */
 export interface ToolHandler {
   onPointerDown(ev: PointerEventData, ctx: ToolCtx): Command[];
@@ -74,6 +84,14 @@ export interface ToolHandler {
   onPointerUp(ev: PointerEventData, ctx: ToolCtx): Command[];
   /** Shape tools expose live drag preview for the renderer overlay. */
   getPreview?(): ShapePreview | null;
+  /** Select tools expose a live marquee/path preview for the renderer overlay. */
+  getSelectionPreview?(): SelectionPreview | null;
+  /**
+   * Freehand tools (pencil/eraser) expose the pixels painted so far in the
+   * active stroke, so the overlay can show them live before the stroke commits.
+   * Returns null when no stroke is in progress.
+   */
+  getStrokePreview?(): { pixels: Coord[] } | null;
   /** Cancel active drag (pointer capture lost, Escape key). */
   cancel(): void;
 }

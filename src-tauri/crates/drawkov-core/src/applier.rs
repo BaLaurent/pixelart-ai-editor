@@ -27,7 +27,7 @@ use drawkov_model::{
 use parking_lot::RwLock;
 use uuid::Uuid;
 
-use crate::history::{HistoryEntry, HistoryStack, Patch};
+use crate::history::{HistoryEntry, HistoryStack, Patch, PixelPatch};
 use crate::ops::{anim, layers, palette, pixels, selection, shapes};
 use crate::queue::{Envelope, UpdateNotification};
 use crate::state::EditorState;
@@ -140,37 +140,22 @@ fn apply_command_inner(
 
         // ── Pixel ops ───────────────────────────────────────────────────────
         Command::DrawPixel { layer, at, color } => {
-            let (inv, dir, n) = pixels::apply_draw_pixel_raw(doc, layer, at, color)?;
-            Ok(commit(
-                revision,
-                history,
-                actor,
-                Patch::Pixel(inv),
-                Patch::Pixel(dir),
-                n,
-            ))
+            let (inv, dir, _) = pixels::apply_draw_pixel_raw(doc, layer, at, color)?;
+            let (inv, dir, n) =
+                constrain_to_selection(doc, editor, Patch::Pixel(inv), Patch::Pixel(dir));
+            Ok(commit(revision, history, actor, inv, dir, n))
         }
         Command::SetPixels { layer, pixels: px } => {
-            let (inv, dir, n) = pixels::apply_set_pixels_raw(doc, layer, px)?;
-            Ok(commit(
-                revision,
-                history,
-                actor,
-                Patch::Pixel(inv),
-                Patch::Pixel(dir),
-                n,
-            ))
+            let (inv, dir, _) = pixels::apply_set_pixels_raw(doc, layer, px)?;
+            let (inv, dir, n) =
+                constrain_to_selection(doc, editor, Patch::Pixel(inv), Patch::Pixel(dir));
+            Ok(commit(revision, history, actor, inv, dir, n))
         }
         Command::Erase { layer, at } => {
-            let (inv, dir, n) = pixels::apply_erase_raw(doc, layer, at)?;
-            Ok(commit(
-                revision,
-                history,
-                actor,
-                Patch::Pixel(inv),
-                Patch::Pixel(dir),
-                n,
-            ))
+            let (inv, dir, _) = pixels::apply_erase_raw(doc, layer, at)?;
+            let (inv, dir, n) =
+                constrain_to_selection(doc, editor, Patch::Pixel(inv), Patch::Pixel(dir));
+            Ok(commit(revision, history, actor, inv, dir, n))
         }
         Command::ClearLayer { layer } => {
             let (inv, dir, n) = pixels::apply_clear_layer_raw(doc, layer)?;
@@ -195,7 +180,8 @@ fn apply_command_inner(
             to,
             color,
         } => {
-            let (inv, dir, n) = shapes::apply_draw_line_raw(doc, layer, from, to, color)?;
+            let (inv, dir, _) = shapes::apply_draw_line_raw(doc, layer, from, to, color)?;
+            let (inv, dir, n) = constrain_to_selection(doc, editor, inv, dir);
             Ok(commit(revision, history, actor, inv, dir, n))
         }
         Command::DrawRect {
@@ -205,7 +191,8 @@ fn apply_command_inner(
             color,
             filled,
         } => {
-            let (inv, dir, n) = shapes::apply_draw_rect_raw(doc, layer, from, to, color, filled)?;
+            let (inv, dir, _) = shapes::apply_draw_rect_raw(doc, layer, from, to, color, filled)?;
+            let (inv, dir, n) = constrain_to_selection(doc, editor, inv, dir);
             Ok(commit(revision, history, actor, inv, dir, n))
         }
         Command::DrawEllipse {
@@ -216,8 +203,9 @@ fn apply_command_inner(
             color,
             filled,
         } => {
-            let (inv, dir, n) =
+            let (inv, dir, _) =
                 shapes::apply_draw_ellipse_raw(doc, layer, center, rx, ry, color, filled)?;
+            let (inv, dir, n) = constrain_to_selection(doc, editor, inv, dir);
             Ok(commit(revision, history, actor, inv, dir, n))
         }
         Command::DrawCurve {
@@ -225,11 +213,13 @@ fn apply_command_inner(
             points,
             color,
         } => {
-            let (inv, dir, n) = shapes::apply_draw_curve_raw(doc, layer, points, color)?;
+            let (inv, dir, _) = shapes::apply_draw_curve_raw(doc, layer, points, color)?;
+            let (inv, dir, n) = constrain_to_selection(doc, editor, inv, dir);
             Ok(commit(revision, history, actor, inv, dir, n))
         }
         Command::FillBucket { layer, at, color } => {
-            let (inv, dir, n) = shapes::apply_fill_bucket_raw(doc, layer, at, color)?;
+            let (inv, dir, _) = shapes::apply_fill_bucket_raw(doc, layer, at, color)?;
+            let (inv, dir, n) = constrain_to_selection(doc, editor, inv, dir);
             Ok(commit(revision, history, actor, inv, dir, n))
         }
 
@@ -252,6 +242,14 @@ fn apply_command_inner(
         }
         Command::DeleteSelection => {
             let (inv, dir, n) = selection::apply_delete_selection(doc, editor)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::SelectMask { layer, pixels: px } => {
+            let (inv, dir, n) = selection::apply_select_mask(doc, editor, layer, px)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::ClearSelection => {
+            let (inv, dir, n) = selection::apply_clear_selection(doc, editor)?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
 
@@ -375,6 +373,73 @@ fn apply_command_inner(
 }
 
 // ─── commit helper ────────────────────────────────────────────────────────
+
+/// Restrict a freshly-applied draw patch to the active selection.
+///
+/// `write_raw_pixels_on_layer` emits `inv`/`dir` index-aligned, so any pixel the
+/// draw wrote outside the selection is reverted in the document and dropped from
+/// both patch sides. With no active (non-empty) selection the patches pass through.
+fn constrain_to_selection(
+    doc: &mut Document,
+    editor: &EditorState,
+    inv: Patch,
+    dir: Patch,
+) -> (Patch, Patch, u64) {
+    let sel = match &editor.selection {
+        Some(s) if !s.is_empty() => s,
+        _ => {
+            let n = pixel_patch_len(&dir);
+            return (inv, dir, n);
+        }
+    };
+
+    let (Patch::Pixel(inv_pp), Patch::Pixel(dir_pp)) = (&inv, &dir) else {
+        let n = pixel_patch_len(&dir);
+        return (inv, dir, n);
+    };
+
+    let layer_idx = dir_pp.layer_idx;
+    let frame_idx = dir_pp.frame_idx;
+    let mut keep_inv: Vec<(u32, u32, [u8; 4])> = Vec::new();
+    let mut keep_dir: Vec<(u32, u32, [u8; 4])> = Vec::new();
+    let mut revert: Vec<(u32, u32, [u8; 4])> = Vec::new();
+    for (i, &(x, y, _after)) in dir_pp.pixels.iter().enumerate() {
+        if sel.contains(x, y) {
+            keep_inv.push(inv_pp.pixels[i]);
+            keep_dir.push(dir_pp.pixels[i]);
+        } else {
+            revert.push(inv_pp.pixels[i]);
+        }
+    }
+
+    let n = keep_dir.len() as u64;
+    if !revert.is_empty() {
+        // Restore out-of-selection pixels; the revert's own patches are unused.
+        let _ = pixels::write_raw_pixels_on_layer(doc, layer_idx, frame_idx, &revert);
+    }
+
+    (
+        Patch::Pixel(PixelPatch {
+            layer_idx,
+            frame_idx,
+            pixels: keep_inv,
+        }),
+        Patch::Pixel(PixelPatch {
+            layer_idx,
+            frame_idx,
+            pixels: keep_dir,
+        }),
+        n,
+    )
+}
+
+/// Number of pixels touched by a patch (0 for non-pixel patches).
+fn pixel_patch_len(p: &Patch) -> u64 {
+    match p {
+        Patch::Pixel(pp) => pp.pixels.len() as u64,
+        _ => 0,
+    }
+}
 
 /// Increment the revision, push a history entry, and build a `Receipt`.
 fn commit(

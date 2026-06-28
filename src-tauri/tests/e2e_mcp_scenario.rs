@@ -20,7 +20,7 @@ use drawkov_core::start_engine_blank;
 use drawkov_lib::state::{AppCommandSink, AppDocRead, EngineHandles};
 use drawkov_mcp::{build_service, DrawkovMcp, McpConfig};
 use drawkov_model::{AuditEntry, AuditKind, AuditSink, ColorMode, CommandSink, DocRead, Settings};
-use drawkov_security::{generate_token, ConsentStore, Mode, RateLimiter};
+use drawkov_security::{generate_token, ConsentStore, RateLimiter};
 use drawkov_testkit::client::{McpClientConfig, McpTestClient};
 use serde_json::json;
 
@@ -107,17 +107,18 @@ async fn e2e_full_mcp_draw_scenario() {
     );
     client.list_resources().await.expect("list_resources");
 
-    // 3. an ACTION before consent must be rejected by the guard.
+    // 3. a blacklisted session is blocked by the consent guard.
+    h.consent.deny(&session);
     let denied = client
         .call_tool(
             "new_document",
             json!({"width":16,"height":16,"color_mode":"rgba"}),
         )
         .await;
-    assert!(denied.is_err(), "unconsented action must be blocked");
+    assert!(denied.is_err(), "blacklisted action must be blocked");
 
-    // 4. grant RW consent for this session (the UI action).
-    h.consent.grant(&session, Mode::Rw);
+    // 4. lift the blacklist — the default-allow policy now permits actions.
+    h.consent.revoke(&session);
 
     // 5. draw a 16x16 doc + 4-frame animation through the real engine.
     let r = client
@@ -226,13 +227,13 @@ async fn e2e_full_mcp_draw_scenario() {
         );
     }
 
-    // 8. revoke consent -> a subsequent action is blocked again.
-    h.consent.revoke(&session);
-    let after_revoke = client
+    // 8. blacklist the session -> a subsequent action is blocked.
+    h.consent.deny(&session);
+    let after_deny = client
         .call_tool(
             "draw_pixel",
             json!({"layer":null,"at":{"x":0,"y":0},"color":"#ffffffff"}),
         )
         .await;
-    assert!(after_revoke.is_err(), "action after revoke must be blocked");
+    assert!(after_deny.is_err(), "action after blacklist must be blocked");
 }

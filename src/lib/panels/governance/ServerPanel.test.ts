@@ -7,6 +7,8 @@ const BASE = {
   token: '',
   url: '',
   onToggleServer: vi.fn(),
+  onSetToken: vi.fn(),
+  onRegenerateToken: vi.fn(),
 } as const;
 
 describe('ServerPanel', () => {
@@ -40,11 +42,18 @@ describe('ServerPanel', () => {
     expect(sw.getAttribute('aria-checked')).toBe('true');
   });
 
-  it('does NOT render token when server is disabled', () => {
-    const { queryByText } = render(ServerPanel, {
+  it('renders token value in #sp-token regardless of server state', () => {
+    const { container } = render(ServerPanel, {
       props: { ...BASE, token: 'secret-token-123', url: 'http://localhost:7443/mcp' },
     });
-    expect(queryByText('secret-token-123')).toBeNull();
+    const el = container.querySelector('#sp-token');
+    expect(el).toBeTruthy();
+    expect(el?.textContent).toBe('secret-token-123');
+  });
+
+  it('renders token section even when server is disabled', () => {
+    const { getByLabelText } = render(ServerPanel, { props: { ...BASE } });
+    expect(getByLabelText('Token settings')).toBeTruthy();
   });
 
   it('does NOT render URL when server is disabled', () => {
@@ -93,8 +102,42 @@ describe('ServerPanel', () => {
     expect(block.textContent).toContain('http://localhost:9999/mcp');
   });
 
-  it('does not render server-info section when disabled', () => {
+  it('does not render server-info section (URL/config) when disabled', () => {
     const { queryByLabelText } = render(ServerPanel, { props: { ...BASE } });
     expect(queryByLabelText('Server details')).toBeNull();
+  });
+
+  // --- Token management UI ---
+
+  it('typing a valid token and clicking Save calls onSetToken with that value', async () => {
+    const onSetToken = vi.fn();
+    const { getByLabelText, getByRole } = render(ServerPanel, {
+      props: { ...BASE, token: 'initial-token-value1', onSetToken },
+    });
+    const input = getByLabelText('Custom token input') as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: 'my-valid-custom-token-abc' } });
+    await fireEvent.click(getByRole('button', { name: 'Save token' }));
+    expect(onSetToken).toHaveBeenCalledWith('my-valid-custom-token-abc');
+  });
+
+  it('typing a too-short token and clicking Save shows error and does NOT call onSetToken', async () => {
+    const onSetToken = vi.fn();
+    const { getByLabelText, getByRole, container } = render(ServerPanel, {
+      props: { ...BASE, token: 'initial-token-value1', onSetToken },
+    });
+    const input = getByLabelText('Custom token input') as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: 'short' } });
+    await fireEvent.click(getByRole('button', { name: 'Save token' }));
+    expect(onSetToken).not.toHaveBeenCalled();
+    expect(container.querySelector('.token-error')).toBeTruthy();
+  });
+
+  it('clicking Regenerate calls onRegenerateToken', async () => {
+    const onRegenerateToken = vi.fn();
+    const { getByRole } = render(ServerPanel, {
+      props: { ...BASE, token: 'tok', onRegenerateToken },
+    });
+    await fireEvent.click(getByRole('button', { name: 'Regenerate token' }));
+    expect(onRegenerateToken).toHaveBeenCalledOnce();
   });
 });

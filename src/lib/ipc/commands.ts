@@ -20,7 +20,6 @@ import type {
 import {
   CMD_NEW_DOCUMENT,
   CMD_GET_CANVAS_INFO,
-  CMD_GET_PIXELS,
   CMD_GET_LAYERS,
   CMD_GET_FRAMES,
   CMD_GET_PALETTE,
@@ -40,6 +39,9 @@ import {
   CMD_DELETE_MACRO,
   CMD_MCP_SET_ENABLED,
   CMD_GET_SERVER_STATUS,
+  CMD_GET_MCP_TOKEN,
+  CMD_SET_MCP_TOKEN,
+  CMD_REGENERATE_MCP_TOKEN,
   CMD_CONSENT_GRANT,
   CMD_CONSENT_DENY,
   CMD_CONSENT_REVOKE,
@@ -126,11 +128,11 @@ export function getCanvasInfo(): Promise<DocInfo> {
 }
 
 /**
- * Fetch raw RGBA8 pixel data for one cel (layer × frame).
+ * Fetch raw RGBA8 pixel data for one cel (layer index × frame index).
  * Returns a flat array of bytes, length == docWidth * docHeight * 4.
  */
-export function getPixels(layer: number, frame: number): Promise<number[]> {
-  return invoke<number[]>(CMD_GET_PIXELS, { layer, frame });
+export function getCelPixels(layer: number, frame: number): Promise<number[]> {
+  return invoke<number[]>('get_cel_pixels', { layer, frame });
 }
 
 export function getLayers(): Promise<LayerInfo[]> {
@@ -180,12 +182,24 @@ export interface ServerStatus {
   token: string;
 }
 
-export function mcpSetEnabled(enabled: boolean): Promise<void> {
-  return invoke<void>(CMD_MCP_SET_ENABLED, { enabled });
+export function mcpSetEnabled(enabled: boolean): Promise<ServerStatus> {
+  return invoke<ServerStatus>(CMD_MCP_SET_ENABLED, { enabled });
 }
 
 export function getServerStatus(): Promise<ServerStatus> {
   return invoke<ServerStatus>(CMD_GET_SERVER_STATUS);
+}
+
+export function getMcpToken(): Promise<string> {
+  return invoke<string>(CMD_GET_MCP_TOKEN);
+}
+
+export function setMcpToken(token: string): Promise<void> {
+  return invoke<void>(CMD_SET_MCP_TOKEN, { token });
+}
+
+export function regenerateMcpToken(): Promise<string> {
+  return invoke<string>(CMD_REGENERATE_MCP_TOKEN);
 }
 
 export function consentGrant(mode: Mode, clientId: string): Promise<void> {

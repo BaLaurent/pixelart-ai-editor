@@ -152,6 +152,17 @@ pub enum Command {
     /// Delete pixels within the current selection.
     DeleteSelection,
 
+    /// Define a freeform selection from an explicit pixel mask (lasso / wand).
+    SelectMask {
+        /// Target layer index; `None` = active layer.
+        layer: Option<usize>,
+        /// Selected canvas pixels.
+        pixels: Vec<Coord>,
+    },
+
+    /// Clear the active selection (deselect); pixels are untouched.
+    ClearSelection,
+
     // ── Layers ────────────────────────────────────────────────────────────
     /// Create a new layer.
     NewLayer {

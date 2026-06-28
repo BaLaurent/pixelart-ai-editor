@@ -10,6 +10,7 @@ export const TOOL_NAMES = [
   'select_rect',
   'select_lasso',
   'select_wand',
+  'pan',
 ] as const;
 
 export type ToolName = (typeof TOOL_NAMES)[number];
@@ -19,7 +20,7 @@ export interface ToolMeta {
   label: string;
   /** Icon identifier: CSS class / SVG symbol id used by Toolbar. */
   icon: string;
-  group: 'draw' | 'shape' | 'select' | 'fill';
+  group: 'draw' | 'shape' | 'select' | 'fill' | 'view';
   shortcut?: string;
 }
 
@@ -35,6 +36,7 @@ export const TOOLS: ToolMeta[] = [
   { name: 'select_rect',  label: 'Rect Select', icon: 'tool-select-rect',  group: 'select', shortcut: 'M' },
   { name: 'select_lasso', label: 'Lasso',       icon: 'tool-select-lasso', group: 'select', shortcut: 'Q' },
   { name: 'select_wand',  label: 'Magic Wand',  icon: 'tool-select-wand',  group: 'select', shortcut: 'W' },
+  { name: 'pan',          label: 'Pan',         icon: 'tool-pan',          group: 'view',   shortcut: 'H' },
 ];
 
 /**

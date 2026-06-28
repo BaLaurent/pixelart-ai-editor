@@ -14,19 +14,26 @@
   import SettingsPanel from '$lib/panels/governance/SettingsPanel.svelte';
   import PrivacyNotice from '$lib/panels/governance/PrivacyNotice.svelte';
 
+  import MenuBar         from '$lib/panels/shell/MenuBar.svelte';
+  import StatusBar       from '$lib/panels/shell/StatusBar.svelte';
+  import NewSpriteDialog from '$lib/panels/shell/NewSpriteDialog.svelte';
+  import DockPanel       from '$lib/panels/shell/DockPanel.svelte';
+  import type { MenuGroup } from '$lib/panels/shell/types';
+
   // --- Stores ----------------------------------------------------------------
   import { doc }          from '$lib/store/document.svelte.js';
   import { view }         from '$lib/store/view.svelte.js';
   import { governance }   from '$lib/store/governance.svelte.js';
   import { pixelCache, setCel, celKey } from '$lib/store/pixelCache.svelte.js';
+  import { selection }    from '$lib/store/selection.svelte.js';
 
   // --- IPC -------------------------------------------------------------------
-  import { submitCommand, getServerStatus, settingsGet, settingsSet, panicStop, ackPrivacy, mcpSetEnabled, consentGrant, consentDeny, consentRevoke, consentEscalate, auditQuery, exportImage, importPalette, exportPalette } from '$lib/ipc/commands.js';
+  import { submitCommand, getServerStatus, getMcpToken, setMcpToken, regenerateMcpToken, settingsGet, settingsSet, panicStop, ackPrivacy, mcpSetEnabled, consentGrant, consentDeny, consentRevoke, consentEscalate, auditQuery, exportImage, importPalette, exportPalette, newDocument, openDocument, saveDocument, saveDocumentAs, importPng } from '$lib/ipc/commands.js';
   import { registerEventListeners, refreshDocument, loadAllCels } from '$lib/ipc/events.js';
 
   // --- Renderer ---------------------------------------------------------------
-  import { Renderer, DEFAULT_ONION_PARAMS } from '$lib/render/index.js';
-  import type { OnionParams, CelUpload } from '$lib/render/index.js';
+  import { Renderer, DEFAULT_ONION_PARAMS, fitView, renderOverlay } from '$lib/render/index.js';
+  import type { OnionParams, CelUpload, LiveStroke } from '$lib/render/index.js';
 
   // --- Tools -----------------------------------------------------------------
   import { PencilTool   } from '$lib/tools/pencil.js';
@@ -38,11 +45,21 @@
   import { EllipseTool  } from '$lib/tools/ellipse.js';
   import { CurveTool    } from '$lib/tools/curve.js';
   import { SelectTool   } from '$lib/tools/select.js';
-  import type { ToolHandler, ToolCtx, ViewState as ToolViewState } from '$lib/tools/types.js';
+  import type { SelectGesture } from '$lib/tools/select.js';
+  import { PanTool      } from '$lib/tools/pan.js';
+  import type { ToolHandler, ToolCtx, ViewState as ToolViewState, SelectionPreview } from '$lib/tools/types.js';
   import type { ToolName } from '$lib/tools/registry.js';
+  import { TOOLS } from '$lib/tools/registry.js';
+
+  // --- Cursor overlay deps ---------------------------------------------------
+  import { mapPointerToCoord } from '$lib/tools/viewMapping.js';
+  import { getBrushPixels } from '$lib/tools/brushShape.js';
+  import { rasterizeShapePreview } from '$lib/tools/rasterizeShape.js';
+  import { rectMask, lassoMask, wandMask } from '$lib/tools/selectionMask.js';
+  import { parseColor, parseIndexedColor, indexToHexColor } from '$lib/color/convert.js';
 
   // --- Contract / types ------------------------------------------------------
-  import type { Command } from '$lib/contract';
+  import type { Command, Coord, ColorMode } from '$lib/contract';
   import type { OnionSettings, PlaybackIntent } from '$lib/panels/timeline/types.js';
   import type { FileIntent } from '$lib/panels/palette/types.js';
   import type { GovernanceSettings } from '$lib/panels/governance/types.js';
@@ -63,6 +80,7 @@
     select_rect:  new SelectTool('rect'),
     select_lasso: new SelectTool('lasso'),
     select_wand:  new SelectTool('magic_wand'),
+    pan:          new PanTool(),
   };
 
   // ---------------------------------------------------------------------------
@@ -72,6 +90,29 @@
   let canvas = $state<HTMLCanvasElement | undefined>(undefined);
   let renderer = $state<Renderer | undefined>(undefined);
   let unlisten: (() => void) | undefined;
+
+  // Cursor-overlay canvas: a transparent sibling stacked above the renderer,
+  // mirroring its backing-store size so we can draw a brush cursor + live stroke.
+  let overlay = $state<HTMLCanvasElement | undefined>(undefined);
+  let overlayCtx: CanvasRenderingContext2D | null = null;
+  /** Device-pixel ratio, mirrored from the renderer so overlay math aligns. */
+  let dpr = $state(1);
+  /** Last pointer position (client px) while over the canvas; null = outside. */
+  let lastPointer = $state<{ clientX: number; clientY: number } | null>(null);
+  /** Pixels painted so far in the active stroke, shown live before it commits. */
+  let liveStroke = $state<LiveStroke | null>(null);
+  /** Live selection marquee/path preview during a select drag, or null. */
+  let selPreview = $state<SelectionPreview | null>(null);
+  /** Membership set of the committed selection mask, for clipping live previews. */
+  const maskSet = $derived(
+    selection.active && selection.mask.length > 0
+      ? new Set(selection.mask.map((p) => `${p.x},${p.y}`))
+      : null,
+  );
+  /** True between pointer-up and the committed repaint; keeps the frozen stroke. */
+  let pendingCommit = false;
+  /** Active middle-button / pan-tool drag (client + view origin), or null. */
+  let panState = $state<{ clientX: number; clientY: number; panX: number; panY: number } | null>(null);
 
   /** Governance side-panel visibility toggle. */
   let showGovernance = $state(false);
@@ -96,6 +137,9 @@
   // Lifecycle
   // ---------------------------------------------------------------------------
 
+  /** Keeps the renderer + overlay backing stores synced to the canvas CSS box. */
+  let resizeObserver: ResizeObserver | undefined;
+
   onMount(async () => {
     // 1. Backend metadata + cel data
     await refreshDocument();
@@ -105,34 +149,84 @@
 
     // 3. Server status + settings
     try {
-      const [status, settings] = await Promise.all([getServerStatus(), settingsGet()]);
+      const [status, settings, persistedToken] = await Promise.all([getServerStatus(), settingsGet(), getMcpToken()]);
       governance.serverEnabled = status.enabled;
       governance.serverPort    = status.port;
       governance.serverUrl     = status.url;
-      governance.serverToken   = status.token;
+      governance.serverToken   = persistedToken || status.token;
       governance.settings      = settings;
+      governance.privacyAcked  = settings.privacy_acked;
     } catch { /* backend may not be ready yet; UI shows defaults */ }
 
-    // 4. Mount renderer
-    if (canvas && doc.info) {
-      renderer = Renderer.mount(canvas, { docWidth: doc.info.width, docHeight: doc.info.height });
+    // 4. Mount renderer for the freshly loaded document
+    await initRenderer();
 
-      // Initial cel upload
-      await loadAllCels();
-      uploadAllCels();
-
-      // Initial state push
-      renderer.setLayers(doc.layers);
-      renderer.setActiveFrame(doc.info.active_frame);
-      renderer.setOnion(onionParams(view.onion));
-      renderer.render();
+    // 5. Keep the canvas + overlay backing stores synced to the live CSS box.
+    //    The renderer re-reads clientWidth each frame, but the overlay does not,
+    //    so without this the brush cursor drifts from the grid after a resize.
+    if (canvas && typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        syncCanvasSize();
+        renderer?.render();
+        renderOverlayNow();
+      });
+      resizeObserver.observe(canvas);
     }
   });
 
   onDestroy(() => {
     unlisten?.();
+    resizeObserver?.disconnect();
     renderer?.dispose();
   });
+
+  /**
+   * (Re)mount the WebGL renderer for the current document. Safe to call after a
+   * new/open document changes the canvas dimensions — disposes any prior
+   * renderer, re-fits the view, and re-uploads all cels.
+   */
+  async function initRenderer(): Promise<void> {
+    if (!canvas || !doc.info) return;
+    renderer?.dispose();
+    renderer = Renderer.mount(canvas, { docWidth: doc.info.width, docHeight: doc.info.height });
+
+    syncCanvasSize();
+
+    const fit = fitView(doc.info.width, doc.info.height, canvas.clientWidth, canvas.clientHeight);
+    view.zoom = fit.zoom;
+    view.panX = fit.panX;
+    view.panY = fit.panY;
+
+    await loadAllCels();
+    uploadAllCels();
+
+    renderer.setLayers(doc.layers);
+    renderer.setActiveFrame(doc.info.active_frame);
+    renderer.setOnion(onionParams(view.onion));
+    renderer.render();
+  }
+
+  /**
+   * Size the renderer + overlay backing stores to the canvas's current CSS box
+   * and record the effective device-pixel ratio actually realised by the
+   * backing store. Both buffers must track the live size (and use the same
+   * ratio) or the overlay's brush cursor drifts from the document grid — the
+   * renderer compensates via its per-frame projection, the overlay cannot.
+   */
+  function syncCanvasSize(): void {
+    if (!canvas) return;
+    const ratio = typeof window !== 'undefined' ? (window.devicePixelRatio ?? 1) : 1;
+    const bw = Math.max(1, Math.round(canvas.clientWidth  * ratio));
+    const bh = Math.max(1, Math.round(canvas.clientHeight * ratio));
+    if (canvas.width  !== bw) canvas.width  = bw;
+    if (canvas.height !== bh) canvas.height = bh;
+    if (overlay) {
+      if (overlay.width  !== bw) overlay.width  = bw;
+      if (overlay.height !== bh) overlay.height = bh;
+      overlayCtx = overlay.getContext('2d');
+    }
+    dpr = canvas.clientWidth > 0 ? canvas.width / canvas.clientWidth : ratio;
+  }
 
   // ---------------------------------------------------------------------------
   // Reactive effects: keep the renderer in sync with the stores.
@@ -170,6 +264,17 @@
     void pixelCache.cels.size;
     uploadAllCels();
     renderer.render();
+    // A commit's repaint just landed — drop the now-redundant frozen stroke.
+    if (pendingCommit) {
+      pendingCommit = false;
+      liveStroke = null;
+    }
+  });
+
+  // Repaint the cursor / live-stroke overlay whenever the view, brush, pointer,
+  // or in-progress stroke changes.
+  $effect(() => {
+    renderOverlayNow();
   });
 
   // ---------------------------------------------------------------------------
@@ -228,19 +333,206 @@
 
   function onPointerDown(e: PointerEvent): void {
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    lastPointer = { clientX: e.clientX, clientY: e.clientY };
+    // Drag-to-pan: middle mouse button (any tool) or the dedicated pan tool.
+    if ((e.buttons & 4) !== 0 || view.activeTool === 'pan') {
+      e.preventDefault();
+      panState = { clientX: e.clientX, clientY: e.clientY, panX: view.panX, panY: view.panY };
+      return;
+    }
     const cmds = toolHandlers[view.activeTool].onPointerDown({ clientX: e.clientX, clientY: e.clientY, buttons: e.buttons }, toolCtx());
+    updateLiveStroke();
+    updateSelectionPreview();
+    handleSelectionResult();
     for (const cmd of cmds) submitCommand(cmd).catch(console.error);
   }
 
   function onPointerMove(e: PointerEvent): void {
-    if (e.buttons === 0) return;
-    const cmds = toolHandlers[view.activeTool].onPointerMove({ clientX: e.clientX, clientY: e.clientY, buttons: e.buttons }, toolCtx());
+    // Always track the pointer so the brush cursor follows even with no button.
+    lastPointer = { clientX: e.clientX, clientY: e.clientY };
+    // An active pan drag overrides all tool handling.
+    if (panState) {
+      view.panX = panState.panX + (e.clientX - panState.clientX);
+      view.panY = panState.panY + (e.clientY - panState.clientY);
+      return;
+    }
+    const handler = toolHandlers[view.activeTool];
+    // With no button held, only a multi-click gesture already in progress (e.g.
+    // the curve tool placing its next point) needs live move updates; an idle
+    // tool keeps the current hover-only behaviour.
+    const midGesture = handler.getPreview?.() != null || handler.getStrokePreview?.() != null;
+    if (e.buttons === 0 && !midGesture) return;
+    const cmds = handler.onPointerMove({ clientX: e.clientX, clientY: e.clientY, buttons: e.buttons }, toolCtx());
+    updateLiveStroke();
+    updateSelectionPreview();
     for (const cmd of cmds) submitCommand(cmd).catch(console.error);
   }
 
   function onPointerUp(e: PointerEvent): void {
+    if (panState) { panState = null; return; }
     const cmds = toolHandlers[view.activeTool].onPointerUp({ clientX: e.clientX, clientY: e.clientY, buttons: e.buttons }, toolCtx());
-    for (const cmd of cmds) submitCommand(cmd).catch(console.error);
+    updateSelectionPreview();
+    handleSelectionResult();
+    if (cmds.length === 0) {
+      // Nothing to commit (e.g. click outside bounds) — drop any live overlay.
+      liveStroke = null;
+      pendingCommit = false;
+      return;
+    }
+    // Keep the painted stroke on the overlay until the commit repaints the main
+    // canvas, then clear it (handled by the pixel-cache effect).
+    pendingCommit = true;
+    for (const cmd of cmds) {
+      submitCommand(cmd).catch((err) => {
+        console.error(err);
+        liveStroke = null;
+        pendingCommit = false;
+      });
+    }
+  }
+
+  function onPointerLeave(): void {
+    lastPointer = null;
+  }
+
+  /** Resolve the active foreground color to a CSS `rgba(...)` string. */
+  function resolveColorCss(): string {
+    const c = view.activeColor;
+    const idx = parseIndexedColor(c);
+    const hex = idx !== null ? indexToHexColor(idx, doc.palette?.colors ?? []) : c;
+    const rgba = parseColor(hex);
+    return rgba ? `rgba(${rgba.r}, ${rgba.g}, ${rgba.b}, ${rgba.a / 255})` : 'rgba(0, 0, 0, 1)';
+  }
+
+  /** Snapshot the active gesture's pixels for the live overlay (freehand stroke or shape). */
+  function updateLiveStroke(): void {
+    const handler = toolHandlers[view.activeTool];
+    let pixels: Coord[] | null = null;
+    let erase = false;
+    const stroke = handler.getStrokePreview?.();
+    if (stroke && stroke.pixels.length > 0) {
+      pixels = stroke.pixels;
+      erase = view.activeTool === 'eraser';
+    } else {
+      const shape = handler.getPreview?.();
+      if (shape) {
+        const tv = toolView();
+        pixels = rasterizeShapePreview(shape, tv.canvasWidth, tv.canvasHeight);
+      }
+    }
+    // Mirror the backend's selection clip so the preview matches the commit.
+    if (pixels && maskSet) {
+      pixels = pixels.filter((p) => maskSet.has(`${p.x},${p.y}`));
+    }
+    liveStroke = pixels && pixels.length > 0 ? { pixels, css: resolveColorCss(), erase } : null;
+  }
+
+  /** Snapshot the active select tool's live marquee/path for the overlay. */
+  function updateSelectionPreview(): void {
+    selPreview = toolHandlers[view.activeTool].getSelectionPreview?.() ?? null;
+  }
+
+  /** A select gesture finished → build its pixel mask, mirror it, submit to the backend. */
+  function handleSelectionResult(): void {
+    const handler = toolHandlers[view.activeTool];
+    if (!(handler instanceof SelectTool)) return;
+    const res = handler.takeSelectionResult();
+    if (res) applySelectionGesture(res);
+  }
+
+  function applySelectionGesture(res: SelectGesture): void {
+    if (res.mode === 'clear') {
+      deselect();
+      return;
+    }
+    const w = doc.info?.width ?? 0;
+    const h = doc.info?.height ?? 0;
+    if (w === 0 || h === 0) return;
+    const layer = doc.info?.active_layer ?? null;
+    let mask: Coord[];
+    let cmd: Command;
+    if (res.mode === 'rect') {
+      mask = rectMask(res.from, res.to, w, h);
+      cmd = { type: 'select_region', layer, from: res.from, to: res.to };
+    } else if (res.mode === 'lasso') {
+      mask = lassoMask(res.path, w, h);
+      cmd = { type: 'select_mask', layer, pixels: mask };
+    } else {
+      mask = wandMask(res.seed, colorAt, w, h);
+      cmd = { type: 'select_mask', layer, pixels: mask };
+    }
+    if (mask.length === 0) {
+      deselect();
+      return;
+    }
+    selection.mask = mask;
+    selection.active = true;
+    submitCommand(cmd).catch(console.error);
+  }
+
+  /** Packed RGBA of a pixel on the active layer (for the magic-wand flood). */
+  function colorAt(x: number, y: number): number {
+    const frame = doc.info?.active_frame ?? 0;
+    const layer = doc.layers.find((l) => l.z_order === (doc.info?.active_layer ?? 0));
+    if (!layer || !doc.info) return 0;
+    const buf = pixelCache.cels.get(celKey(layer.id, frame));
+    if (!buf) return 0;
+    const idx = (y * doc.info.width + x) * 4;
+    return ((buf[idx] << 24) | (buf[idx + 1] << 16) | (buf[idx + 2] << 8) | buf[idx + 3]) >>> 0;
+  }
+
+  /** Clear the active selection in both the backend and the local mirror. */
+  function deselect(): void {
+    if (!selection.active) return;
+    selection.active = false;
+    selection.mask = [];
+    submitCommand({ type: 'clear_selection' }).catch(console.error);
+  }
+
+  /** Redraw the cursor overlay from the current view / stroke / brush state. */
+  function renderOverlayNow(): void {
+    if (!overlay) return;
+    overlayCtx ??= overlay.getContext('2d');
+    if (!overlayCtx) return;
+
+    let footprint: Coord[] | null = null;
+    let crosshair: Coord | null = null;
+    const tool = view.activeTool;
+    if ((tool === 'pencil' || tool === 'eraser') && lastPointer && !panState) {
+      const tv = toolView();
+      const at = mapPointerToCoord(lastPointer.clientX, lastPointer.clientY, tv);
+      if (at) {
+        footprint = getBrushPixels(at, view.brush, tv.canvasWidth, tv.canvasHeight);
+        crosshair = at;
+      }
+    }
+
+    // Selection feedback: live drag preview wins, else the committed mask outline.
+    let marquee: { from: Coord; to: Coord } | null = null;
+    let lassoPath: Coord[] | null = null;
+    let selectionMask: Coord[] | null = null;
+    if (selPreview?.path) {
+      lassoPath = selPreview.path;
+    } else if (selPreview?.rect) {
+      marquee = selPreview.rect;
+    } else if (selection.active && selection.mask.length > 0) {
+      selectionMask = selection.mask;
+    }
+
+    renderOverlay(overlayCtx, {
+      width:  overlay.width,
+      height: overlay.height,
+      dpr,
+      zoom: view.zoom,
+      panX: view.panX,
+      panY: view.panY,
+      stroke: liveStroke,
+      footprint,
+      crosshair,
+      marquee,
+      lassoPath,
+      selectionMask,
+    });
   }
 
   function onCanvasWheel(e: WheelEvent): void {
@@ -251,12 +543,62 @@
 
   function onKeyDown(e: KeyboardEvent): void {
     if (e.key === 'Escape') {
+      panState = null;
       toolHandlers[view.activeTool].cancel();
+      updateLiveStroke();
+      updateSelectionPreview();
+      deselect();
+    } else if (e.ctrlKey && e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
+      submitCommand({ type: 'redo' }).catch(console.error);
     } else if (e.ctrlKey && e.key === 'z') {
       submitCommand({ type: 'undo' }).catch(console.error);
-    } else if (e.ctrlKey && (e.key === 'y' || (e.shiftKey && e.key === 'z'))) {
+    } else if (e.ctrlKey && e.key === 'y') {
       submitCommand({ type: 'redo' }).catch(console.error);
+    } else if (e.ctrlKey && (e.key === 'c' || e.key === 'C')) {
+      if (selection.active) {
+        e.preventDefault();
+        selection.hasClipboard = true;
+        submitCommand({ type: 'copy' }).catch(console.error);
+      }
+    } else if (e.ctrlKey && (e.key === 'x' || e.key === 'X')) {
+      if (selection.active) {
+        e.preventDefault();
+        selection.hasClipboard = true;
+        submitCommand({ type: 'copy' }).catch(console.error);
+        submitCommand({ type: 'delete_selection' }).catch(console.error);
+      }
+    } else if (e.ctrlKey && (e.key === 'v' || e.key === 'V')) {
+      if (selection.hasClipboard) {
+        e.preventDefault();
+        submitCommand({ type: 'paste', at: pasteTarget(), layer: doc.info?.active_layer ?? null }).catch(console.error);
+      }
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (selection.active) {
+        e.preventDefault();
+        submitCommand({ type: 'delete_selection' }).catch(console.error);
+      }
+    } else if (selection.active && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      nudgeSelection(e.key);
     }
+  }
+
+  /** Canvas coord under the cursor for paste, or null (backend centres it). */
+  function pasteTarget(): Coord | null {
+    if (!lastPointer) return null;
+    return mapPointerToCoord(lastPointer.clientX, lastPointer.clientY, toolView());
+  }
+
+  /** Move the selection (content + mask) one pixel via the backend, then mirror it. */
+  function nudgeSelection(key: string): void {
+    const dx = key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : 0;
+    const dy = key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : 0;
+    submitCommand({ type: 'move_selection', dx, dy }).catch(console.error);
+    const w = doc.info?.width ?? 0;
+    const h = doc.info?.height ?? 0;
+    selection.mask = selection.mask
+      .map((p) => ({ x: p.x + dx, y: p.y + dy }))
+      .filter((p) => p.x >= 0 && p.y >= 0 && p.x < w && p.y < h);
   }
 
   // ---------------------------------------------------------------------------
@@ -327,14 +669,21 @@
   // Governance
   function onToggleServer(): void {
     mcpSetEnabled(!governance.serverEnabled)
-      .then(() => getServerStatus())
       .then((s) => {
         governance.serverEnabled = s.enabled;
         governance.serverPort    = s.port;
         governance.serverUrl     = s.url;
-        governance.serverToken   = s.token;
+        if (s.token) governance.serverToken = s.token;
       })
       .catch(console.error);
+  }
+
+  function onSetToken(token: string): void {
+    setMcpToken(token).then(() => { governance.serverToken = token; }).catch(console.error);
+  }
+
+  function onRegenerateToken(): void {
+    regenerateMcpToken().then((t) => { governance.serverToken = t; }).catch(console.error);
   }
 
   function onConsent(mode: import('$lib/contract').Mode): void {
@@ -391,6 +740,111 @@
   const safePalette = $derived(
     doc.palette ?? { id: '', name: 'Default', indexed: false, colors: [[0, 0, 0, 255]] as [number, number, number, number][] }
   );
+
+  // ---------------------------------------------------------------------------
+  // App-shell chrome: menu bar, status bar, document lifecycle
+  // ---------------------------------------------------------------------------
+
+  /** New-Sprite dialog visibility. */
+  let showNewDialog = $state(false);
+
+  const ZOOM_MIN = 0.5;
+  const ZOOM_MAX = 64;
+  const clampZoom = (z: number): number => Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z));
+
+  function zoomIn():    void { view.zoom = clampZoom(view.zoom * 1.25); }
+  function zoomOut():   void { view.zoom = clampZoom(view.zoom / 1.25); }
+  function zoomReset(): void { view.zoom = 1; }
+  function zoomFit():   void {
+    if (!canvas || !doc.info) return;
+    const fit = fitView(doc.info.width, doc.info.height, canvas.clientWidth, canvas.clientHeight);
+    view.zoom = fit.zoom; view.panX = fit.panX; view.panY = fit.panY;
+  }
+
+  function doUndo(): void { submitCommand({ type: 'undo' }).catch(console.error); }
+  function doRedo(): void { submitCommand({ type: 'redo' }).catch(console.error); }
+
+  function toggleOnion():      void { view.onion = { ...view.onion, enabled: !view.onion.enabled }; }
+  function toggleAiControls(): void { showGovernance = !showGovernance; }
+
+  /** Reload document metadata + cels from the backend, then remount the renderer. */
+  async function reloadDocument(): Promise<void> {
+    await refreshDocument();
+    await initRenderer();
+  }
+
+  function createDocument(width: number, height: number, mode: ColorMode): void {
+    showNewDialog = false;
+    newDocument(width, height, mode).then(reloadDocument).catch(console.error);
+  }
+
+  function fileOpen(): void {
+    const path = window.prompt('Open document — enter file path:', '');
+    if (!path) return;
+    openDocument(path).then(reloadDocument).catch(console.error);
+  }
+  function fileSave():   void { saveDocument().catch(console.error); }
+  function fileSaveAs(): void {
+    const path = window.prompt('Save As — enter file path:', '');
+    if (!path) return;
+    saveDocumentAs(path).catch(console.error);
+  }
+  function fileImportPng(): void {
+    const path = window.prompt('Import PNG — enter file path:', '');
+    if (!path) return;
+    importPng(path).then(reloadDocument).catch(console.error);
+  }
+  function fileExportPng(): void {
+    const path = window.prompt('Export PNG — enter file path:', '');
+    if (!path) return;
+    exportImage({ path, format: 'png' }).catch(console.error);
+  }
+  function showAbout(): void {
+    window.alert('Drawkov 0.1.0\nLocal pixel-art editor with a built-in MCP server.');
+  }
+
+  /** Top menu structure — every item maps to a real, wired action. */
+  const menus: MenuGroup[] = [
+    { label: 'File', items: [
+      { label: 'New…',        shortcut: 'Ctrl+N', onClick: () => { showNewDialog = true; }, separatorAfter: true },
+      { label: 'Open…',       onClick: fileOpen },
+      { label: 'Save',        shortcut: 'Ctrl+S', onClick: fileSave },
+      { label: 'Save As…',    onClick: fileSaveAs, separatorAfter: true },
+      { label: 'Import PNG…', onClick: fileImportPng },
+      { label: 'Export PNG…', onClick: fileExportPng },
+    ] },
+    { label: 'Edit', items: [
+      { label: 'Undo', shortcut: 'Ctrl+Z', onClick: doUndo },
+      { label: 'Redo', shortcut: 'Ctrl+Y', onClick: doRedo },
+    ] },
+    { label: 'View', items: [
+      { label: 'Zoom In',          shortcut: '+',    onClick: zoomIn },
+      { label: 'Zoom Out',         shortcut: '-',    onClick: zoomOut },
+      { label: 'Reset Zoom',       shortcut: '100%', onClick: zoomReset },
+      { label: 'Fit to Window',    onClick: zoomFit, separatorAfter: true },
+      { label: 'Toggle Onion Skin',  onClick: toggleOnion },
+      { label: 'Toggle AI Controls', onClick: toggleAiControls },
+    ] },
+    { label: 'Help', items: [
+      { label: 'About Drawkov', onClick: showAbout },
+    ] },
+  ];
+
+  // --- Status-bar derived data ----------------------------------------------
+  const activeToolLabel = $derived(TOOLS.find((t) => t.name === view.activeTool)?.label ?? view.activeTool);
+
+  const cursorCoord = $derived.by(() => {
+    if (!lastPointer || !doc.info) return null;
+    const at = mapPointerToCoord(lastPointer.clientX, lastPointer.clientY, toolView());
+    if (!at) return null;
+    if (at.x < 0 || at.y < 0 || at.x >= doc.info.width || at.y >= doc.info.height) return null;
+    return { x: at.x, y: at.y };
+  });
+
+  const docTitle = $derived(doc.info?.name && doc.info.name.length > 0 ? doc.info.name : 'Untitled');
+  const docSubtitle = $derived(
+    doc.info ? `${doc.info.width} × ${doc.info.height} · ${doc.info.color_mode.toUpperCase()}` : '',
+  );
 </script>
 
 <svelte:window onkeydown={onKeyDown} />
@@ -413,6 +867,21 @@
   {onEscalate}
 />
 
+<!-- New-sprite dialog (modal) -->
+<NewSpriteDialog open={showNewDialog} onCreate={createDocument} onCancel={() => { showNewDialog = false; }} />
+
+<div class="app-shell">
+  <MenuBar
+    {menus}
+    title={docTitle}
+    subtitle={docSubtitle}
+    zoom={view.zoom}
+    onUndo={doUndo}
+    onRedo={doRedo}
+    onZoomOut={zoomOut}
+    onZoomIn={zoomIn}
+    onZoomReset={zoomReset}
+  />
 <!-- Main editor layout -->
 <div class="editor" data-testid="editor">
   <!-- Left: tool sidebar -->
@@ -426,26 +895,46 @@
     <canvas
       bind:this={canvas}
       class="draw-canvas"
+      class:cursor-hidden={(view.activeTool === 'pencil' || view.activeTool === 'eraser') && !panState}
+      class:cursor-grab={view.activeTool === 'pan' && !panState}
+      class:cursor-grabbing={panState !== null}
       data-testid="draw-canvas"
       onpointerdown={onPointerDown}
       onpointermove={onPointerMove}
       onpointerup={onPointerUp}
+      onpointerleave={onPointerLeave}
       onwheel={onCanvasWheel}
+    ></canvas>
+    <canvas
+      bind:this={overlay}
+      class="overlay-canvas"
+      data-testid="overlay-canvas"
     ></canvas>
   </main>
 
   <!-- Right: layers + palette -->
   <aside class="sidebar-right" data-testid="sidebar-right">
-    <LayersPanel
-      layers={doc.layers}
-      activeLayer={activeLayerZOrder}
-      {onCommand}
-      {onVisibilityToggle}
-      {onLockToggle}
-      {onAssignGroup}
-    />
+    <div class="layers-dock">
+      <LayersPanel
+        layers={doc.layers}
+        activeLayer={activeLayerZOrder}
+        {onCommand}
+        {onVisibilityToggle}
+        {onLockToggle}
+        {onAssignGroup}
+      />
+    </div>
 
-    <div class="palette-section">
+    <DockPanel title="Color">
+      <ColorPicker
+        color={view.activeColor}
+        colorMode={doc.info?.color_mode ?? 'rgba'}
+        palette={doc.palette ?? undefined}
+        onColorPick={(color) => { view.activeColor = color; }}
+      />
+    </DockPanel>
+
+    <DockPanel title="Palette">
       <PalettePanel
         palette={safePalette}
         colorMode={doc.info?.color_mode ?? 'rgba'}
@@ -453,13 +942,7 @@
         {onFileIntent}
         onColorPick={(color) => { view.activeColor = color; }}
       />
-      <ColorPicker
-        color={view.activeColor}
-        colorMode={doc.info?.color_mode ?? 'rgba'}
-        palette={doc.palette ?? undefined}
-        onColorPick={(color) => { view.activeColor = color; }}
-      />
-    </div>
+    </DockPanel>
 
     <!-- Governance toggle -->
     <button
@@ -478,6 +961,8 @@
           token={governance.serverToken}
           url={governance.serverUrl}
           {onToggleServer}
+          {onSetToken}
+          {onRegenerateToken}
         />
         <AuditViewer
           entries={governance.auditEntries}
@@ -509,6 +994,17 @@
     {onOnionChange}
   />
 </div>
+<StatusBar
+  tool={activeToolLabel}
+  cursor={cursorCoord}
+  docWidth={doc.info?.width ?? 0}
+  docHeight={doc.info?.height ?? 0}
+  zoom={view.zoom}
+  colorMode={doc.info?.color_mode ?? 'rgba'}
+  frames={doc.frames.length}
+  layers={doc.layers.length}
+/>
+</div>
 
 <style>
   :global(html, body, #app) {
@@ -516,17 +1012,25 @@
     overflow: hidden;
   }
 
+  .app-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
   .editor {
     display: flex;
     flex-direction: row;
-    height: calc(100dvh - var(--timeline-h, 160px));
+    flex: 1;
+    min-height: 0;
     overflow: hidden;
   }
 
   .sidebar-left {
     display: flex;
     flex-direction: column;
-    width: 56px;
+    width: 100px;
     flex-shrink: 0;
     background: var(--panel-bg, #1a1a1a);
     border-right: 1px solid var(--border, #333);
@@ -537,7 +1041,7 @@
     flex: 1;
     position: relative;
     overflow: hidden;
-    background: #111;
+    background: var(--bg-canvas, #15151a);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -552,55 +1056,81 @@
     image-rendering: pixelated;
   }
 
+  .draw-canvas.cursor-hidden {
+    cursor: none;
+  }
+
+  .draw-canvas.cursor-grab {
+    cursor: grab;
+  }
+
+  .draw-canvas.cursor-grabbing {
+    cursor: grabbing;
+  }
+
+  .overlay-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    image-rendering: pixelated;
+  }
+
   .sidebar-right {
     display: flex;
     flex-direction: column;
-    width: 220px;
+    width: 236px;
     flex-shrink: 0;
     background: var(--panel-bg, #1a1a1a);
     border-left: 1px solid var(--border, #333);
     overflow-y: auto;
   }
 
-  .palette-section {
-    border-top: 1px solid var(--border, #333);
+  .layers-dock {
+    display: flex;
+    height: 168px;
     flex-shrink: 0;
+    border-bottom: 1px solid var(--border, #141417);
   }
+  .layers-dock :global(.layers-panel) { width: 100%; }
 
   .gov-toggle {
-    margin: 8px;
-    padding: 6px 10px;
-    background: var(--btn-bg, #2a2a2a);
-    border: 1px solid var(--border, #444);
-    color: var(--text, #ddd);
-    font-size: 11px;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: var(--header-h, 27px);
+    padding: 0 8px;
+    background: linear-gradient(var(--header-bg-2, #3a3a42), var(--header-bg, #323239));
+    border: none;
+    border-bottom: 1px solid var(--border, #141417);
+    color: var(--text-muted, #8a8a93);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
     cursor: pointer;
-    border-radius: 3px;
     text-align: left;
     flex-shrink: 0;
   }
 
-  .gov-toggle:hover {
-    background: var(--btn-hover, #3a3a3a);
-  }
+  .gov-toggle:hover { color: var(--text, #d2d2d7); }
+
+  .gov-toggle[aria-pressed='true'] { color: var(--accent, #5293d6); }
 
   .governance-panel {
     display: flex;
     flex-direction: column;
     gap: 8px;
     padding: 8px;
-    border-top: 1px solid var(--border, #333);
+    background: var(--panel-bg, #26262b);
     flex-shrink: 0;
-    overflow-y: auto;
-    max-height: 40vh;
   }
 
   .timeline-bar {
-    height: var(--timeline-h, 160px);
     flex-shrink: 0;
     border-top: 1px solid var(--border, #333);
     background: var(--panel-bg, #1e1e1e);
-    overflow: hidden;
   }
 
   .privacy-overlay {

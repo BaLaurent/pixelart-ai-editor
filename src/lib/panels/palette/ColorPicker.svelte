@@ -439,8 +439,8 @@
   .color-picker {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding: 8px;
+    gap: 6px;
+    padding: 6px;
     background: var(--panel-bg, #2a2a2a);
     color: var(--panel-fg, #e0e0e0);
     user-select: none;
@@ -450,6 +450,18 @@
     display: block;
     cursor: crosshair;
     border-radius: 4px;
+  }
+
+  canvas[aria-label="Hue wheel"] {
+    width: 160px;
+    height: 160px;
+    margin: 0 auto;
+  }
+
+  canvas[aria-label="Saturation and value"] {
+    width: 104px;
+    height: 104px;
+    margin: 0 auto;
   }
 
   .preview-swatch {

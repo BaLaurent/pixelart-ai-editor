@@ -91,6 +91,9 @@ export const CMD_DELETE_MACRO = 'delete_macro' as const;
 /** Payload: `{ enabled: boolean }` */
 export const CMD_MCP_SET_ENABLED = 'mcp_set_enabled' as const;
 export const CMD_GET_SERVER_STATUS = 'get_server_status' as const;
+export const CMD_GET_MCP_TOKEN = 'get_mcp_token' as const;
+export const CMD_SET_MCP_TOKEN = 'set_mcp_token' as const;
+export const CMD_REGENERATE_MCP_TOKEN = 'regenerate_mcp_token' as const;
 export const CMD_CONSENT_GRANT = 'consent_grant' as const;
 export const CMD_CONSENT_DENY = 'consent_deny' as const;
 export const CMD_CONSENT_REVOKE = 'consent_revoke' as const;

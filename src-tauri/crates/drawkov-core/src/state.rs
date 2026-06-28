@@ -4,42 +4,74 @@
 //! It exists to hold selection / clipboard / onion-skin settings that need
 //! to be captured in history patches for correct undo/redo.
 
+use std::collections::BTreeSet;
+
 use drawkov_model::{ColorMode, PixelBuffer};
 
 // ─── SelectionRegion ──────────────────────────────────────────────────────
 
-/// The active rectangular selection on a specific layer, or `None` if nothing is selected.
+/// The active selection: a set of selected canvas pixels on a specific layer,
+/// or `None` when nothing is selected. A `BTreeSet` keeps iteration
+/// deterministic (clipboard byte order, history snapshots, tests).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectionRegion {
     pub layer_idx: usize,
-    pub x1: u32,
-    pub y1: u32,
-    /// Inclusive.
-    pub x2: u32,
-    /// Inclusive.
-    pub y2: u32,
+    /// Selected canvas pixels `(x, y)`, already clipped to canvas bounds.
+    pub pixels: BTreeSet<(u32, u32)>,
 }
 
 impl SelectionRegion {
-    pub fn x_min(&self) -> u32 {
-        self.x1.min(self.x2)
+    /// Build a rectangular selection from inclusive corners, clipped to `(w, h)`.
+    pub fn from_rect(layer_idx: usize, from: (u32, u32), to: (u32, u32), w: u32, h: u32) -> Self {
+        let x_min = from.0.min(to.0);
+        let y_min = from.1.min(to.1);
+        let x_max = from.0.max(to.0);
+        let y_max = from.1.max(to.1);
+        let mut pixels = BTreeSet::new();
+        for y in y_min..=y_max {
+            for x in x_min..=x_max {
+                if x < w && y < h {
+                    pixels.insert((x, y));
+                }
+            }
+        }
+        SelectionRegion { layer_idx, pixels }
     }
-    pub fn y_min(&self) -> u32 {
-        self.y1.min(self.y2)
+
+    /// Build a selection from an explicit pixel list, clipped to `(w, h)`.
+    pub fn from_pixels(
+        layer_idx: usize,
+        pixels: impl IntoIterator<Item = (u32, u32)>,
+        w: u32,
+        h: u32,
+    ) -> Self {
+        let pixels = pixels
+            .into_iter()
+            .filter(|&(x, y)| x < w && y < h)
+            .collect();
+        SelectionRegion { layer_idx, pixels }
     }
-    pub fn x_max(&self) -> u32 {
-        self.x1.max(self.x2)
+
+    pub fn contains(&self, x: u32, y: u32) -> bool {
+        self.pixels.contains(&(x, y))
     }
-    pub fn y_max(&self) -> u32 {
-        self.y1.max(self.y2)
+
+    pub fn is_empty(&self) -> bool {
+        self.pixels.is_empty()
     }
-    /// Width in pixels (at least 1).
-    pub fn width(&self) -> u32 {
-        self.x_max() - self.x_min() + 1
-    }
-    /// Height in pixels (at least 1).
-    pub fn height(&self) -> u32 {
-        self.y_max() - self.y_min() + 1
+
+    /// Inclusive bounding box `(x_min, y_min, x_max, y_max)`, or `None` if empty.
+    pub fn bounds(&self) -> Option<(u32, u32, u32, u32)> {
+        let mut it = self.pixels.iter();
+        let &(fx, fy) = it.next()?;
+        let (mut x0, mut y0, mut x1, mut y1) = (fx, fy, fx, fy);
+        for &(x, y) in it {
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+        Some((x0, y0, x1, y1))
     }
 }
 

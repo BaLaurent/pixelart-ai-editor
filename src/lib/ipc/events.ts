@@ -21,7 +21,7 @@ import {
   getLayers,
   getFrames,
   getPalette,
-  getPixels,
+  getCelPixels,
 } from './commands.js';
 
 // ---------------------------------------------------------------------------
@@ -54,19 +54,22 @@ export async function registerEventListeners(): Promise<Unlisten> {
       doc.revision = revision;
 
       if (dirty) {
-        // Incremental: fetch the dirty region for the active layer/frame and
-        // patch the pixel cache.  Full renderer upload happens via App.svelte
-        // watching the revision counter.
+        // Incremental: refetch the active frame's cels and patch the cache.
         const info = doc.info;
         if (info) {
-          for (const layer of doc.layers) {
-            const raw = await getPixels(layer.z_order, info.active_frame);
-            setCel(layer.id, info.active_frame, new Uint8Array(raw));
+          for (let i = 0; i < doc.layers.length; i++) {
+            const raw = await getCelPixels(i, info.active_frame);
+            setCel(doc.layers[i].id, info.active_frame, new Uint8Array(raw));
           }
+          // Svelte 5 does not track in-place Map mutations; reassign to trigger
+          // the $effect in App.svelte that re-uploads cels and re-renders.
+          pixelCache.cels = new Map(pixelCache.cels);
         }
       } else {
-        // Full metadata refresh (e.g. open, new, import).
+        // Whole-canvas / structural change (dirty == null): refresh metadata,
+        // then reload all cels so the renderer sees the new pixels.
         await refreshDocument();
+        await loadAllCels();
       }
     }),
 
@@ -112,10 +115,10 @@ export async function refreshDocument(): Promise<void> {
  */
 export async function loadAllCels(): Promise<void> {
   const { layers, frames } = doc;
-  for (const layer of layers) {
+  for (let i = 0; i < layers.length; i++) {
     for (const frame of frames) {
-      const raw = await getPixels(layer.z_order, frame.index);
-      setCel(layer.id, frame.index, new Uint8Array(raw));
+      const raw = await getCelPixels(i, frame.index);
+      setCel(layers[i].id, frame.index, new Uint8Array(raw));
     }
   }
   // Trigger reactivity by reassigning cels reference after bulk load.

@@ -1,8 +1,10 @@
 /**
- * Selection store — tracks the current rectangular selection and clipboard state.
+ * Selection store — mirrors the backend selection for UI feedback.
  *
- * Mutated by select-tool commands as they flow through the IPC layer.
- * The authoritative selection lives in the backend; this mirrors it for UI feedback.
+ * The authoritative selection + clipboard live in the backend (`EditorState`,
+ * with undo/redo history). This store holds the pixel mask the frontend computed
+ * and sent, so the overlay can outline the true (rect / lasso / wand) shape and
+ * the shell can gate copy/cut/move/delete on whether a selection is active.
  */
 
 import type { Coord } from '$lib/contract';
@@ -10,10 +12,8 @@ import type { Coord } from '$lib/contract';
 export const selection = $state({
   /** Whether a selection is currently active. */
   active: false,
-  /** Top-left corner of the selection in canvas pixel coordinates. */
-  from: null as Coord | null,
-  /** Bottom-right corner (exclusive) of the selection. */
-  to: null as Coord | null,
-  /** True while the clipboard holds something pasteable. */
+  /** Selected canvas pixels (the true mask shape), empty when inactive. */
+  mask: [] as Coord[],
+  /** True once something has been copied (enables paste). */
   hasClipboard: false,
 });

@@ -1,21 +1,19 @@
-//! IPC command handlers — one `#[tauri::command]` per CMD_* constant.
+//! IPC command handlers.
 //!
-//! Each sub-module owns one logical group of commands.  All handlers follow
-//! the same pattern:
+//! All document mutations (draw, layers, palette, animation, history) flow
+//! through `dispatch::submit_command`, which deserializes the `Command`
+//! discriminated union and submits it with `Actor::Human`:
 //!
 //! ```text
-//! payload deserialization  →  Command construction  →  sink.submit(Human, cmd, None)
-//!                                                     →  Ok(Receipt) | Err(IpcError)
+//! Command (serde-tagged JSON)  →  sink.submit(Human, cmd, None)
+//!                                →  Ok(Receipt) | Err(IpcError)
 //! ```
 //!
 //! Read-only handlers use `DocRead::snapshot` (no lock held after the call).
+//! Document lifecycle, macros, and governance keep dedicated commands.
 
-pub mod anim;
+pub mod dispatch;
 pub mod doc_lifecycle;
-pub mod draw;
 pub mod governance;
-pub mod history;
-pub mod layers;
 pub mod macros;
-pub mod palette;
 pub mod reads;

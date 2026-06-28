@@ -4,19 +4,26 @@
   interface Props {
     /** Whether the MCP server is currently running. */
     server_enabled: boolean;
-    /** Bearer token for the running server (empty string when disabled). */
+    /** Bearer token for the running server (always available, even when disabled). */
     token: string;
     /** Full /mcp URL for the running server (empty string when disabled). */
     url: string;
     /** Called when the user flips the on/off switch. */
     onToggleServer: () => void;
+    /** Called when the user saves a custom token. */
+    onSetToken: (token: string) => void;
+    /** Called when the user requests a freshly regenerated token. */
+    onRegenerateToken: () => void;
   }
 
-  let { server_enabled, token, url, onToggleServer }: Props = $props();
+  let { server_enabled, token, url, onToggleServer, onSetToken, onRegenerateToken }: Props = $props();
 
   let copied_token = $state(false);
   let copied_url = $state(false);
   let copied_config = $state(false);
+
+  let draft = $state('');
+  let error = $state<string | null>(null);
 
   const mcp_config = $derived(
     server_enabled
@@ -50,6 +57,25 @@
     mark(true);
     setTimeout(() => mark(false), 1500);
   }
+
+  function tokenError(v: string): string | null {
+    if (!/^[\x21-\x7e]{16,256}$/.test(v)) return 'Token must be 16-256 visible ASCII characters, no spaces';
+    return null;
+  }
+
+  function handleSave(): void {
+    const err = tokenError(draft);
+    if (err) { error = err; return; }
+    onSetToken(draft);
+    draft = '';
+    error = null;
+  }
+
+  function handleRegenerate(): void {
+    onRegenerateToken();
+    draft = '';
+    error = null;
+  }
 </script>
 
 <section class="server-panel" aria-label="MCP Server Control">
@@ -68,21 +94,54 @@
     </button>
   </div>
 
+  <!-- Token section: always visible so the user can inspect/set the token even when server is OFF -->
+  <div class="server-info" aria-label="Token settings">
+    <div class="field-row">
+      <label class="field-label" for="sp-token">Token</label>
+      <code class="field-value" id="sp-token">{token}</code>
+      <button
+        type="button"
+        class="copy-btn"
+        aria-label="Copy token"
+        onclick={() => copy_text(token, (v) => (copied_token = v))}
+      >
+        {copied_token ? 'Copied!' : 'Copy'}
+      </button>
+    </div>
+
+    <div class="field-row token-edit-row">
+      <input
+        class="token-input"
+        id="sp-token-input"
+        bind:value={draft}
+        placeholder="Set a custom token"
+        aria-label="Custom token input"
+      />
+      <button
+        type="button"
+        class="copy-btn"
+        aria-label="Save token"
+        onclick={handleSave}
+      >
+        Save
+      </button>
+      <button
+        type="button"
+        class="copy-btn"
+        aria-label="Regenerate token"
+        onclick={handleRegenerate}
+      >
+        Regenerate
+      </button>
+    </div>
+
+    {#if error}
+      <p class="token-error" role="alert">{error}</p>
+    {/if}
+  </div>
+
   {#if server_enabled}
     <div class="server-info" aria-label="Server details">
-      <div class="field-row">
-        <label class="field-label" for="sp-token">Token</label>
-        <code class="field-value" id="sp-token">{token}</code>
-        <button
-          type="button"
-          class="copy-btn"
-          aria-label="Copy token"
-          onclick={() => copy_text(token, (v) => (copied_token = v))}
-        >
-          {copied_token ? 'Copied!' : 'Copy'}
-        </button>
-      </div>
-
       <div class="field-row">
         <label class="field-label" for="sp-url">URL</label>
         <code class="field-value" id="sp-url">{url}</code>
@@ -195,6 +254,32 @@
 
   .copy-btn:hover {
     background: #3a3a6a;
+  }
+
+  .token-edit-row {
+    align-items: center;
+  }
+
+  .token-input {
+    flex: 1;
+    padding: 0.2em 0.5em;
+    font-size: 0.8rem;
+    background: #111;
+    border: 1px solid #444;
+    border-radius: 3px;
+    color: #e0e0f0;
+    font-family: monospace;
+  }
+
+  .token-input::placeholder {
+    color: #666;
+  }
+
+  .token-error {
+    font-size: 0.75rem;
+    color: #ff6b6b;
+    margin: 0;
+    padding: 0.15em 0;
   }
 
   .config-block {

@@ -38,8 +38,8 @@ pub fn spawn_autosave(
     engine_handles: Arc<ArcSwap<EngineHandles>>,
     recovery_path: PathBuf,
     interval_secs: u32,
-) -> tokio::task::AbortHandle {
-    let task = tokio::spawn(async move {
+) {
+    tauri::async_runtime::spawn(async move {
         if interval_secs == 0 {
             return;
         }
@@ -49,7 +49,6 @@ pub fn spawn_autosave(
             write_recovery(&engine_handles, &recovery_path);
         }
     });
-    task.abort_handle()
 }
 
 /// Write one recovery snapshot (atomic temp→rename).

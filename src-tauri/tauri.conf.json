@@ -4,6 +4,8 @@
   "version": "0.1.0",
   "identifier": "com.drawkov.app",
   "build": {
+    "beforeDevCommand": "pnpm dev",
+    "beforeBuildCommand": "pnpm build",
     "devUrl": "http://localhost:1420",
     "frontendDist": "../dist"
   },
@@ -15,6 +17,7 @@
         "width": 1400,
         "height": 900,
         "resizable": true,
+        "decorations": false,
         "center": true
       }
     ],

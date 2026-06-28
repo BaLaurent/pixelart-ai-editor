@@ -1,6 +1,6 @@
 import type { Command, Coord } from '$lib/contract';
 import type { PointerEventData, ToolCtx, ToolHandler } from './types.js';
-import { mapPointerToCoord } from './viewMapping.js';
+import { mapPointerToCanvas } from './viewMapping.js';
 import { bresenhamLine } from './bresenham.js';
 import { getBrushPixels } from './brushShape.js';
 
@@ -20,8 +20,7 @@ export class EraserTool implements ToolHandler {
   #lastCoord: Coord | null = null;
 
   onPointerDown(ev: PointerEventData, ctx: ToolCtx): Command[] {
-    const at = mapPointerToCoord(ev.clientX, ev.clientY, ctx.view);
-    if (!at) return [];
+    const at = mapPointerToCanvas(ev.clientX, ev.clientY, ctx.view);
     this.#active = true;
     this.#seen.clear();
     this.#coords.clear();
@@ -32,8 +31,9 @@ export class EraserTool implements ToolHandler {
 
   onPointerMove(ev: PointerEventData, ctx: ToolCtx): Command[] {
     if (!this.#active) return [];
-    const at = mapPointerToCoord(ev.clientX, ev.clientY, ctx.view);
-    if (!at) return [];
+    // Track the true (unclamped) pointer path so an excursion outside the frame
+    // and back follows the real cursor; #accumulate clips out-of-bounds pixels.
+    const at = mapPointerToCanvas(ev.clientX, ev.clientY, ctx.view);
     if (this.#lastCoord) {
       for (const p of bresenhamLine(this.#lastCoord, at)) {
         this.#accumulate(p, ctx);
@@ -55,6 +55,11 @@ export class EraserTool implements ToolHandler {
     this.#coords.clear();
     this.#lastCoord = null;
     return cmds;
+  }
+
+  getStrokePreview(): { pixels: Coord[] } | null {
+    if (!this.#active) return null;
+    return { pixels: [...this.#coords.values()] };
   }
 
   cancel(): void {

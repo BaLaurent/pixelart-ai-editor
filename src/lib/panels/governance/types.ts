@@ -59,4 +59,6 @@ export interface GovernanceSettings {
   default_onion_skin: boolean;
   /** Maximum undo history entries kept in memory. */
   history_limit: number;
+  /** Whether the user has acknowledged the privacy notice. */
+  privacy_acked: boolean;
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { TOOLS } from '$lib/tools/registry.js';
   import type { ToolName, ToolMeta } from '$lib/tools/registry.js';
+  import { TOOL_ICONS } from './toolIcons.js';
 
   interface Props {
     activeTool: ToolName;
@@ -48,8 +49,7 @@
           onclick={() => onToolChange(tool.name)}
           onkeydown={(e) => handleKeydown(e, tool.name)}
         >
-          <span class="tool-icon {tool.icon}" aria-hidden="true"></span>
-          <span class="tool-label">{tool.label}</span>
+          <span class="tool-icon" aria-hidden="true">{@html TOOL_ICONS[tool.name]}</span>
         </button>
       {/each}
     </div>
@@ -61,18 +61,20 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding: 4px 2px;
+    padding: 5px 4px;
     background: var(--toolbar-bg, #2a2a2a);
     border-right: 1px solid var(--toolbar-border, #444);
-    width: 52px;
+    width: 100%;
     overflow: hidden;
     user-select: none;
   }
 
   .toolbar-group {
     display: flex;
-    flex-direction: column;
-    gap: 1px;
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px;
   }
 
   .toolbar-divider {
@@ -83,62 +85,42 @@
 
   .tool-btn {
     display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
-    width: 44px;
-    height: 44px;
-    padding: 3px 2px 2px;
+    width: 30px;
+    height: 30px;
+    padding: 0;
     border: 1px solid transparent;
     border-radius: 4px;
     background: transparent;
-    color: var(--toolbar-fg, #ccc);
+    color: var(--toolbar-fg, #c4c4cb);
     cursor: pointer;
-    font-size: 9px;
-    gap: 2px;
-    transition:
-      background 0.1s,
-      border-color 0.1s,
-      color 0.1s;
+    transition: background 0.1s, border-color 0.1s, color 0.1s;
   }
 
   .tool-btn:hover {
-    background: var(--toolbar-hover, #3a3a3a);
-    border-color: var(--toolbar-hover-border, #555);
+    background: var(--toolbar-hover, #31313a);
+    border-color: var(--toolbar-hover-border, #45454e);
+    color: var(--text, #d2d2d7);
   }
 
   .tool-btn:focus-visible {
-    outline: 2px solid var(--focus-ring, #4a9fe8);
+    outline: 2px solid var(--focus-ring, #5b9dd9);
     outline-offset: 1px;
   }
 
   .tool-btn.active {
-    background: var(--toolbar-active-bg, #1a5fa8);
-    border-color: var(--toolbar-active-border, #4a9fe8);
+    background: var(--toolbar-active-bg, #3471b0);
+    border-color: var(--toolbar-active-border, #5b9dd9);
     color: #fff;
   }
 
   .tool-icon {
-    width: 22px;
-    height: 22px;
-    display: block;
-    background: currentColor;
-    /* Each icon class sets its mask-image via the icon asset pipeline. */
-    mask-size: contain;
-    mask-repeat: no-repeat;
-    mask-position: center;
-    -webkit-mask-size: contain;
-    -webkit-mask-repeat: no-repeat;
-    -webkit-mask-position: center;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
   }
-
-  .tool-label {
-    font-size: 7px;
-    line-height: 1;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 44px;
-    text-align: center;
-  }
+  .tool-icon :global(svg) { display: block; }
 </style>

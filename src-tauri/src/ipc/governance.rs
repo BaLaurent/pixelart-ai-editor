@@ -41,9 +41,11 @@ pub fn consent_grant(
         .map_err(|e| IpcError::from(format!("audit: {e}")))
 }
 
-/// Deny consent for `client_id` (logs the decision; client stays unconsented).
+/// Blacklist `client_id`: block all access (overrides the default-allow policy).
 #[tauri::command]
 pub fn consent_deny(state: State<AppState>, client_id: String) -> Result<(), IpcError> {
+    state.consent.deny(&client_id);
+
     state
         .db
         .audit_insert(
@@ -60,7 +62,7 @@ pub fn consent_deny(state: State<AppState>, client_id: String) -> Result<(), Ipc
         .map_err(|e| IpcError::from(format!("audit: {e}")))
 }
 
-/// Revoke all consent for `client_id` (takes effect immediately, <1 s).
+/// Reset `client_id` to the default-allow policy (lifts a blacklist / RO override).
 #[tauri::command]
 pub fn consent_revoke(state: State<AppState>, client_id: String) -> Result<(), IpcError> {
     state.consent.revoke(&client_id);
@@ -172,9 +174,11 @@ pub fn settings_set(state: State<AppState>, settings: Settings) -> Result<(), Ip
 /// Acknowledge the privacy notice.  Must be called before enabling the MCP server.
 #[tauri::command]
 pub fn ack_privacy_notice(state: State<AppState>) -> Result<(), IpcError> {
+    let mut settings = state.settings.write();
+    settings.privacy_acked = true;
     state
         .db
-        .settings_set("privacy_ack", "1")
+        .settings_store(&*settings)
         .map_err(|e| IpcError::from(format!("ack_privacy: {e}")))
 }
 

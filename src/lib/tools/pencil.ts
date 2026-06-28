@@ -1,6 +1,6 @@
 import type { Command, Coord } from '$lib/contract';
 import type { PointerEventData, ToolCtx, ToolHandler } from './types.js';
-import { mapPointerToCoord } from './viewMapping.js';
+import { mapPointerToCanvas } from './viewMapping.js';
 import { bresenhamLine } from './bresenham.js';
 import { getBrushPixels } from './brushShape.js';
 
@@ -19,8 +19,7 @@ export class PencilTool implements ToolHandler {
   #lastCoord: Coord | null = null;
 
   onPointerDown(ev: PointerEventData, ctx: ToolCtx): Command[] {
-    const at = mapPointerToCoord(ev.clientX, ev.clientY, ctx.view);
-    if (!at) return [];
+    const at = mapPointerToCanvas(ev.clientX, ev.clientY, ctx.view);
     this.#active = true;
     this.#stroke.clear();
     this.#lastCoord = at;
@@ -30,8 +29,9 @@ export class PencilTool implements ToolHandler {
 
   onPointerMove(ev: PointerEventData, ctx: ToolCtx): Command[] {
     if (!this.#active) return [];
-    const at = mapPointerToCoord(ev.clientX, ev.clientY, ctx.view);
-    if (!at) return [];
+    // Track the true (unclamped) pointer path so an excursion outside the frame
+    // and back follows the real cursor; #paint clips out-of-bounds pixels.
+    const at = mapPointerToCanvas(ev.clientX, ev.clientY, ctx.view);
     if (this.#lastCoord) {
       for (const p of bresenhamLine(this.#lastCoord, at)) {
         this.#paint(p, ctx);
@@ -41,7 +41,7 @@ export class PencilTool implements ToolHandler {
     return [];
   }
 
-  onPointerUp(ev: PointerEventData, ctx: ToolCtx): Command[] {
+  onPointerUp(_ev: PointerEventData, ctx: ToolCtx): Command[] {
     if (!this.#active) return [];
     this.#active = false;
     const pixels = [...this.#stroke.values()];
@@ -49,6 +49,11 @@ export class PencilTool implements ToolHandler {
     this.#lastCoord = null;
     if (pixels.length === 0) return [];
     return [{ type: 'set_pixels', layer: ctx.layer ?? null, pixels }];
+  }
+
+  getStrokePreview(): { pixels: Coord[] } | null {
+    if (!this.#active) return null;
+    return { pixels: [...this.#stroke.values()].map((v) => v.at) };
   }
 
   cancel(): void {

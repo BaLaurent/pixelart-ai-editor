@@ -12,7 +12,7 @@ const VIEW: ViewState = {
   rect: { left: 0, top: 0, width: 64, height: 64 },
 };
 
-const BRUSH_1PX: BrushSettings = { size: 1, dithering: false, pattern: null };
+const BRUSH_1PX: BrushSettings = { size: 1, dithering: false, pattern: null, invert: false };
 const COLOR = '#ff000080';
 
 function ctx(overrides?: Partial<ToolCtx>): ToolCtx {
@@ -100,7 +100,7 @@ describe('PencilTool', () => {
   });
 
   it('brush size 2 paints multiple pixels per stroke point', () => {
-    const c = ctx({ brush: { size: 2, dithering: false, pattern: null } });
+    const c = ctx({ brush: { size: 2, dithering: false, pattern: null, invert: false } });
     pencil.onPointerDown(ptr(5, 5), c);
     const cmds = pencil.onPointerUp(ptr(5, 5), c);
     if (cmds[0].type === 'set_pixels') {
@@ -127,5 +127,65 @@ describe('PencilTool', () => {
       const p0 = cmds[0].pixels.find((p) => p.at.x === 0 && p.at.y === 0);
       expect(p0?.color).toBe('#00ff00ff');
     }
+  });
+
+  it('getStrokePreview returns null when no stroke is active', () => {
+    expect(pencil.getStrokePreview()).toBeNull();
+  });
+
+  it('getStrokePreview reports painted pixels during an active stroke', () => {
+    pencil.onPointerDown(ptr(0, 0), ctx());
+    pencil.onPointerMove(ptr(2, 0), ctx());
+    const preview = pencil.getStrokePreview();
+    expect(preview).not.toBeNull();
+    const keys = new Set(preview!.pixels.map((p) => `${p.x},${p.y}`));
+    expect(keys.has('0,0')).toBe(true);
+    expect(keys.has('1,0')).toBe(true);
+    expect(keys.has('2,0')).toBe(true);
+  });
+
+  it('getStrokePreview returns null again after the stroke commits', () => {
+    pencil.onPointerDown(ptr(1, 1), ctx());
+    pencil.onPointerUp(ptr(1, 1), ctx());
+    expect(pencil.getStrokePreview()).toBeNull();
+  });
+
+  it('continues the stroke across the frame edge, clipping out-of-bounds pixels', () => {
+    // Down inside, drag out the right edge, travel outside, then re-enter. The
+    // true path is two horizontal runs (y=8 and y=12) joined by an off-canvas
+    // excursion; only the in-bounds pixels must be painted.
+    pencil.onPointerDown(ptr(10, 8), ctx());
+    pencil.onPointerMove(ptr(20, 8), ctx());  // exit right edge (x 16..20 clipped)
+    pencil.onPointerMove(ptr(20, 12), ctx()); // travel outside the frame
+    pencil.onPointerMove(ptr(10, 12), ctx()); // re-enter
+    const cmds = pencil.onPointerUp(ptr(10, 12), ctx());
+    expect(cmds).toHaveLength(1);
+    if (cmds[0].type !== 'set_pixels') throw new Error('expected set_pixels');
+    const pixels = cmds[0].pixels;
+    const keys = new Set(pixels.map((p) => `${p.at.x},${p.at.y}`));
+    // Both in-bounds runs reach the frame edge.
+    expect(keys.has('10,8')).toBe(true);
+    expect(keys.has('15,8')).toBe(true);
+    expect(keys.has('10,12')).toBe(true);
+    expect(keys.has('15,12')).toBe(true);
+    // Every painted pixel is inside the frame.
+    expect(pixels.every((p) => p.at.x >= 0 && p.at.x < 16 && p.at.y >= 0 && p.at.y < 16)).toBe(true);
+    // The off-canvas excursion did NOT collapse into a straight interior chord
+    // (the old freeze-lastCoord bug painted y=9..11 connecting the two runs).
+    expect(pixels.every((p) => p.at.y === 8 || p.at.y === 12)).toBe(true);
+  });
+
+  it('starts a stroke from outside the frame and paints once it enters', () => {
+    pencil.onPointerDown(ptr(-3, 5), ctx());  // press outside the left edge
+    pencil.onPointerMove(ptr(5, 5), ctx());   // drag into the frame along y=5
+    const cmds = pencil.onPointerUp(ptr(5, 5), ctx());
+    expect(cmds).toHaveLength(1);
+    if (cmds[0].type !== 'set_pixels') throw new Error('expected set_pixels');
+    const pixels = cmds[0].pixels;
+    const keys = new Set(pixels.map((p) => `${p.at.x},${p.at.y}`));
+    expect(keys.has('0,5')).toBe(true);
+    expect(keys.has('5,5')).toBe(true);
+    expect(keys.has('3,5')).toBe(true);
+    expect(pixels.every((p) => p.at.x >= 0)).toBe(true);
   });
 });

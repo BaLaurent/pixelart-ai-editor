@@ -11,7 +11,7 @@ const VIEW: ViewState = {
   rect: { left: 0, top: 0, width: 64, height: 64 },
 };
 
-const BRUSH_1PX: BrushSettings = { size: 1, dithering: false, pattern: null };
+const BRUSH_1PX: BrushSettings = { size: 1, dithering: false, pattern: null, invert: false };
 
 function ctx(overrides?: Partial<ToolCtx>): ToolCtx {
   return { view: VIEW, color: '#ffffffff', layer: null, brush: BRUSH_1PX, ...overrides };
@@ -84,5 +84,46 @@ describe('EraserTool', () => {
     if (cmds[0].type === 'erase') {
       expect(cmds[0].layer).toBe(2);
     }
+  });
+
+  it('getStrokePreview returns null when inactive', () => {
+    expect(eraser.getStrokePreview()).toBeNull();
+  });
+
+  it('getStrokePreview reports erased pixels during an active stroke', () => {
+    eraser.onPointerDown(ptr(0, 0), ctx());
+    eraser.onPointerMove(ptr(2, 0), ctx());
+    const preview = eraser.getStrokePreview();
+    expect(preview).not.toBeNull();
+    const keys = new Set(preview!.pixels.map((p) => `${p.x},${p.y}`));
+    expect(keys.has('0,0')).toBe(true);
+    expect(keys.has('2,0')).toBe(true);
+  });
+
+  it('getStrokePreview clears after commit', () => {
+    eraser.onPointerDown(ptr(0, 0), ctx());
+    eraser.onPointerUp(ptr(0, 0), ctx());
+    expect(eraser.getStrokePreview()).toBeNull();
+  });
+
+  it('continues the stroke across the frame edge, clipping out-of-bounds pixels', () => {
+    // Down inside, drag out the right edge, travel outside, then re-enter. Only
+    // the in-bounds pixels of the true path get erase commands.
+    eraser.onPointerDown(ptr(10, 8), ctx());
+    eraser.onPointerMove(ptr(20, 8), ctx());  // exit right edge (x 16..20 clipped)
+    eraser.onPointerMove(ptr(20, 12), ctx()); // travel outside the frame
+    eraser.onPointerMove(ptr(10, 12), ctx()); // re-enter
+    const cmds = eraser.onPointerUp(ptr(10, 12), ctx());
+    const coords = cmds.map((c) => (c.type === 'erase' ? c.at : { x: -1, y: -1 }));
+    const keys = new Set(coords.map((a) => `${a.x},${a.y}`));
+    expect(cmds.every((c) => c.type === 'erase')).toBe(true);
+    expect(keys.has('10,8')).toBe(true);
+    expect(keys.has('15,8')).toBe(true);
+    expect(keys.has('10,12')).toBe(true);
+    expect(keys.has('15,12')).toBe(true);
+    // Every erased pixel is inside the frame...
+    expect(coords.every((a) => a.x >= 0 && a.x < 16 && a.y >= 0 && a.y < 16)).toBe(true);
+    // ...and no straight interior chord bridged the off-canvas excursion.
+    expect(coords.every((a) => a.y === 8 || a.y === 12)).toBe(true);
   });
 });

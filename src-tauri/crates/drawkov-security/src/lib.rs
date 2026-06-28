@@ -25,4 +25,4 @@ pub use consent::{ConsentStore, Mode};
 pub use identity::{derive_client_id, ClientInfo};
 pub use net::{host_ok, origin_ok};
 pub use ratelimit::{check_payload_size, RateLimiter};
-pub use token::{generate_token, generate_token_with_ttl, verify_bearer, Token, DEFAULT_TTL};
+pub use token::{generate_token, is_valid_token, verify_bearer, Token};

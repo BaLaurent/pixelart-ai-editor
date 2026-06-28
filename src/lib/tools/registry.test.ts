@@ -50,7 +50,7 @@ describe('ToolRegistry', () => {
       expect(tool.name).toBeTruthy();
       expect(tool.label).toBeTruthy();
       expect(tool.icon).toBeTruthy();
-      expect(['draw', 'shape', 'select', 'fill']).toContain(tool.group);
+      expect(['draw', 'shape', 'select', 'fill', 'view']).toContain(tool.group);
     }
   });
 

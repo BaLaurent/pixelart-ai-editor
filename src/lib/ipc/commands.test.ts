@@ -24,7 +24,7 @@ import {
   importPalette,
   exportPalette,
   getCanvasInfo,
-  getPixels,
+  getCelPixels,
   getLayers,
   getFrames,
   getPalette,
@@ -35,6 +35,9 @@ import {
   deleteMacro,
   mcpSetEnabled,
   getServerStatus,
+  getMcpToken,
+  setMcpToken,
+  regenerateMcpToken,
   consentGrant,
   consentDeny,
   consentRevoke,
@@ -118,9 +121,9 @@ describe('read commands', () => {
     expect(mockInvoke).toHaveBeenCalledWith('get_canvas_info');
   });
 
-  it('getPixels passes layer and frame', async () => {
-    await getPixels(0, 1);
-    expect(mockInvoke).toHaveBeenCalledWith('get_pixels', { layer: 0, frame: 1 });
+  it('getCelPixels passes layer and frame', async () => {
+    await getCelPixels(0, 1);
+    expect(mockInvoke).toHaveBeenCalledWith('get_cel_pixels', { layer: 0, frame: 1 });
   });
 
   it('getLayers calls the right command', async () => {
@@ -169,9 +172,12 @@ describe('macro commands', () => {
 
 // ---------------------------------------------------------------------------
 describe('governance commands', () => {
-  it('mcpSetEnabled passes enabled flag', async () => {
-    await mcpSetEnabled(true);
+  it('mcpSetEnabled passes enabled flag and returns the server status', async () => {
+    const status = { enabled: true, port: 7717, url: 'http://127.0.0.1:7717/mcp', token: 'secret-token' };
+    mockInvoke.mockResolvedValueOnce(status);
+    const result = await mcpSetEnabled(true);
     expect(mockInvoke).toHaveBeenCalledWith('mcp_set_enabled', { enabled: true });
+    expect(result).toEqual(status);
   });
 
   it('getServerStatus calls the right command', async () => {
@@ -222,6 +228,7 @@ describe('governance commands', () => {
       feedback_verbosity: 'full',
       default_onion_skin: true,
       history_limit: 200,
+      privacy_acked: false,
     };
     await settingsSet(s);
     expect(mockInvoke).toHaveBeenCalledWith('settings_set', { settings: s });
@@ -235,5 +242,27 @@ describe('governance commands', () => {
   it('ackPrivacy calls the right command', async () => {
     await ackPrivacy();
     expect(mockInvoke).toHaveBeenCalledWith('ack_privacy_notice');
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('mcp token commands', () => {
+  it('getMcpToken calls get_mcp_token and resolves the token string', async () => {
+    mockInvoke.mockResolvedValueOnce('my-stable-token-abc123');
+    const result = await getMcpToken();
+    expect(mockInvoke).toHaveBeenCalledWith('get_mcp_token');
+    expect(result).toBe('my-stable-token-abc123');
+  });
+
+  it('setMcpToken calls set_mcp_token with the token payload', async () => {
+    await setMcpToken('my-custom-token-xyz789');
+    expect(mockInvoke).toHaveBeenCalledWith('set_mcp_token', { token: 'my-custom-token-xyz789' });
+  });
+
+  it('regenerateMcpToken calls regenerate_mcp_token and returns the new token', async () => {
+    mockInvoke.mockResolvedValueOnce('freshly-generated-token-99');
+    const result = await regenerateMcpToken();
+    expect(mockInvoke).toHaveBeenCalledWith('regenerate_mcp_token');
+    expect(result).toBe('freshly-generated-token-99');
   });
 });

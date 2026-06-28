@@ -19,34 +19,22 @@ use drawkov_persistence::Db;
 
 use crate::event_watcher::spawn_update_watcher;
 use crate::ipc::{
-    anim::{
-        add_frame, add_frame_tag, delete_frame, duplicate_frame, link_cel, reorder_frame,
-        set_active_frame, set_frame_duration, set_onion_skin,
-    },
+    dispatch::submit_command,
     doc_lifecycle::{
         close_document, export_image, export_palette, import_palette, import_png, new_document,
         open_document, recent_list, save_document, save_document_as,
-    },
-    draw::{
-        clear_layer, copy, delete_selection, draw_curve, draw_ellipse, draw_line, draw_pixel,
-        draw_rect, erase, fill_bucket, move_selection, paste, select_region, set_pixels,
     },
     governance::{
         ack_privacy_notice, audit_query, consent_deny, consent_escalate, consent_grant,
         consent_revoke, settings_get, settings_set,
     },
-    history::{redo, undo},
-    layers::{
-        delete_layer, duplicate_layer, merge_layer, new_layer, rename_layer, reorder_layer,
-        set_active_layer, set_blend_mode, set_layer_group, set_layer_locked, set_layer_opacity,
-        set_layer_visible,
-    },
     macros::{delete_macro, list_macros, play_macro, record_macro, save_macro},
-    palette::{remap_palette, set_color_index, set_palette},
-    reads::{get_canvas_info, get_frames, get_layers, get_palette, get_pixels},
+    reads::{get_canvas_info, get_cel_pixels, get_frames, get_layers, get_palette, get_pixels},
 };
 use crate::lifecycle::{has_recovery_slot, spawn_autosave};
-use crate::mcp_server::{get_server_status, mcp_set_enabled};
+use crate::mcp_server::{
+    get_mcp_token, get_server_status, mcp_set_enabled, regenerate_mcp_token, set_mcp_token,
+};
 use crate::state::init_app_state;
 
 /// Launch the Tauri application.
@@ -99,54 +87,12 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            // ── Draw / Edit ────────────────────────────────────────────────
-            draw_pixel,
-            set_pixels,
-            erase,
-            clear_layer,
-            draw_line,
-            draw_rect,
-            draw_ellipse,
-            draw_curve,
-            fill_bucket,
-            select_region,
-            move_selection,
-            copy,
-            paste,
-            delete_selection,
-            // ── Layers ────────────────────────────────────────────────────
-            new_layer,
-            delete_layer,
-            rename_layer,
-            reorder_layer,
-            set_active_layer,
-            set_layer_opacity,
-            set_blend_mode,
-            merge_layer,
-            set_layer_visible,
-            set_layer_locked,
-            duplicate_layer,
-            set_layer_group,
-            // ── Palette ───────────────────────────────────────────────────
-            set_palette,
-            set_color_index,
-            remap_palette,
-            // ── Animation ─────────────────────────────────────────────────
-            add_frame,
-            delete_frame,
-            duplicate_frame,
-            set_active_frame,
-            set_frame_duration,
-            set_onion_skin,
-            add_frame_tag,
-            link_cel,
-            reorder_frame,
-            // ── History ───────────────────────────────────────────────────
-            undo,
-            redo,
+            // ── Command dispatcher ─────────────────────────────────────────
+            submit_command,
             // ── Reads ─────────────────────────────────────────────────────
             get_canvas_info,
             get_pixels,
+            get_cel_pixels,
             get_layers,
             get_frames,
             get_palette,
@@ -170,6 +116,9 @@ pub fn run() {
             // ── MCP / Governance ──────────────────────────────────────────
             mcp_set_enabled,
             get_server_status,
+            get_mcp_token,
+            set_mcp_token,
+            regenerate_mcp_token,
             consent_grant,
             consent_deny,
             consent_revoke,

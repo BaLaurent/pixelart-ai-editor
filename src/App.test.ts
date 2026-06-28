@@ -34,6 +34,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 
 // ---- import after mocks ----------------------------------------------------
 import App from './App.svelte';
+import { view } from '$lib/store/view.svelte.js';
 
 // ---------------------------------------------------------------------------
 // Default invoke stub: return safe empty responses so the app can mount.
@@ -55,6 +56,7 @@ beforeEach(() => {
     if (cmd === 'get_frames') return [{ id: 'F0', index: 0, duration_ms: 100 }];
     if (cmd === 'get_palette') return { id: 'P1', name: 'Default', indexed: false, colors: [[0, 0, 0, 255]] };
     if (cmd === 'get_server_status') return { enabled: false, port: null, url: '', token: '' };
+    if (cmd === 'get_mcp_token') return 'persisted-token-1234567890';
     if (cmd === 'settings_get') return {
       port_mode: 'random', port_fixed: 7717, autosave_interval_ms: 30000,
       feedback_verbosity: 'region', default_onion_skin: false, history_limit: 100,
@@ -191,5 +193,73 @@ describe('Governance panel toggle', () => {
     await fireEvent.click(btn);
     await fireEvent.click(btn);
     expect(container.querySelector('[data-testid="governance-panel"]')).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('Camera pan gestures', () => {
+  // Let onMount (including fitView) settle so the view transform is stable
+  // before the gesture; the pan delta is then deterministic.
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  it('middle-button drag pans the viewport regardless of the active tool', async () => {
+    view.activeTool = 'pencil';
+    const { getByTestId } = render(App);
+    await settle();
+    const canvas = getByTestId('draw-canvas') as HTMLCanvasElement;
+
+    const startX = view.panX;
+    const startY = view.panY;
+    await fireEvent.pointerDown(canvas, { clientX: 100, clientY: 100, buttons: 4, pointerId: 1 });
+    await fireEvent.pointerMove(canvas, { clientX: 130, clientY: 160, buttons: 4, pointerId: 1 });
+
+    expect(view.panX).toBe(startX + 30);
+    expect(view.panY).toBe(startY + 60);
+
+    // After release the gesture ends: a buttonless move no longer pans.
+    await fireEvent.pointerUp(canvas,   { clientX: 130, clientY: 160, buttons: 0, pointerId: 1 });
+    await fireEvent.pointerMove(canvas, { clientX: 200, clientY: 200, buttons: 0, pointerId: 1 });
+    expect(view.panX).toBe(startX + 30);
+    expect(view.panY).toBe(startY + 60);
+  });
+
+  it('the pan tool pans on a primary-button drag', async () => {
+    view.activeTool = 'pan';
+    try {
+      const { getByTestId } = render(App);
+      await settle();
+      const canvas = getByTestId('draw-canvas') as HTMLCanvasElement;
+
+      const startX = view.panX;
+      const startY = view.panY;
+      await fireEvent.pointerDown(canvas, { clientX: 40, clientY: 40, buttons: 1, pointerId: 1 });
+      await fireEvent.pointerMove(canvas, { clientX: 25, clientY: 70, buttons: 1, pointerId: 1 });
+
+      expect(view.panX).toBe(startX - 15);
+      expect(view.panY).toBe(startY + 30);
+    } finally {
+      view.activeTool = 'pencil';
+    }
+  });
+
+  it('a primary-button drag with a draw tool does not pan', async () => {
+    view.activeTool = 'pencil';
+    const { getByTestId } = render(App);
+    await settle();
+    const canvas = getByTestId('draw-canvas') as HTMLCanvasElement;
+
+    const startX = view.panX;
+    const startY = view.panY;
+    await fireEvent.pointerDown(canvas, { clientX: 100, clientY: 100, buttons: 1, pointerId: 1 });
+    await fireEvent.pointerMove(canvas, { clientX: 130, clientY: 160, buttons: 1, pointerId: 1 });
+    await fireEvent.pointerUp(canvas,   { clientX: 130, clientY: 160, buttons: 0, pointerId: 1 });
+
+    expect(view.panX).toBe(startX);
+    expect(view.panY).toBe(startY);
+  });
+
+  it('renders a Pan tool button in the toolbar', () => {
+    const { getByRole } = render(App);
+    expect(getByRole('button', { name: 'Pan' })).toBeTruthy();
   });
 });

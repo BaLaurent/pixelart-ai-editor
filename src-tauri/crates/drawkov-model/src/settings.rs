@@ -51,12 +51,17 @@ pub struct Settings {
     pub default_onion: OnionSkinDefaults,
     /// Maximum number of undo steps retained per actor.
     pub history_limit: usize,
+    /// Whether the user has acknowledged the privacy notice.
+    #[serde(default)]
+    pub privacy_acked: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            port_mode: PortMode::Random,
+            // Fixed by default so the MCP endpoint URL is stable across launches
+            // (a changing port breaks the operator's saved client configuration).
+            port_mode: PortMode::Fixed(33135),
             autosave_interval_secs: 300, // 5 minutes
             feedback_verbosity: FeedbackVerbosity::Region,
             default_onion: OnionSkinDefaults {
@@ -65,6 +70,7 @@ impl Default for Settings {
                 opacity: 0.5,
             },
             history_limit: 100,
+            privacy_acked: false,
         }
     }
 }
@@ -106,8 +112,17 @@ mod tests {
     }
 
     #[test]
-    fn default_port_mode_is_random() {
-        assert_eq!(Settings::default().port_mode, PortMode::Random);
+    fn default_port_mode_is_fixed_33135() {
+        assert_eq!(Settings::default().port_mode, PortMode::Fixed(33135));
+    }
+
+    #[test]
+    fn deserializes_persisted_fixed_port_settings() {
+        // The exact JSON shape persisted in the settings KV store; a fixed port
+        // must round-trip so the MCP server binds the stable port on startup.
+        let json = r#"{"port_mode":{"fixed":33135},"autosave_interval_secs":300,"feedback_verbosity":"region","default_onion":{"enabled":false,"count":2,"opacity":0.5},"history_limit":100,"privacy_acked":true}"#;
+        let s: Settings = serde_json::from_str(json).unwrap();
+        assert_eq!(s.port_mode, PortMode::Fixed(33135));
     }
 
     #[test]

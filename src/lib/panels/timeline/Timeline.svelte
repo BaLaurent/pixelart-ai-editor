@@ -225,19 +225,21 @@
   .timeline {
     display: flex;
     flex-direction: column;
-    background: #1e1e1e;
-    border: 1px solid #333;
-    border-radius: 4px;
+    background: var(--panel-bg, #26262b);
+    color: var(--text, #d2d2d7);
+    font-family: var(--font-ui, system-ui, sans-serif);
+    border-top: 1px solid var(--border, #141417);
     overflow: hidden;
     min-width: 320px;
   }
 
+  /* Recessed horizontal frame strip — sits darker than the panel face. */
   .strip-wrapper {
     overflow-x: auto;
     overflow-y: hidden;
-    border-top: 1px solid #2e2e2e;
-    border-bottom: 1px solid #2e2e2e;
-    background: #222;
+    border-top: 1px solid var(--border, #141417);
+    border-bottom: 1px solid var(--border, #141417);
+    background: var(--bg-app, #1c1c1f);
     flex-shrink: 0;
   }
 
@@ -245,8 +247,8 @@
     display: flex;
     flex-direction: row;
     align-items: stretch;
-    padding: 4px;
-    gap: 3px;
+    padding: 5px 6px;
+    gap: 4px;
     min-height: 96px;
   }
 
@@ -259,22 +261,29 @@
   }
 
   .add-first-btn {
-    background: transparent;
-    border: 1px dashed #444;
-    color: #666;
+    background: var(--btn-bg, #36363d);
+    border: 1px dashed var(--border-soft, #3b3b44);
+    color: var(--text-muted, #8a8a93);
     border-radius: 3px;
     padding: 6px 14px;
     font-size: 12px;
+    font-family: var(--font-ui, system-ui, sans-serif);
     cursor: pointer;
-    transition: border-color 0.1s, color 0.1s;
+    transition: border-color 0.1s, color 0.1s, background 0.1s;
   }
 
-  .add-first-btn:hover { border-color: #666; color: #aaa; }
+  .add-first-btn:hover {
+    border-color: var(--accent, #5293d6);
+    color: var(--text, #d2d2d7);
+    background: var(--btn-hover, #43434c);
+  }
 
+  /* Tidy footer holding tags + onion controls. */
   .bottom-bar {
     display: flex;
     flex-direction: row;
-    align-items: flex-start;
+    align-items: stretch;
     flex-shrink: 0;
+    background: var(--panel-bg, #26262b);
   }
 </style>

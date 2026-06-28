@@ -75,8 +75,8 @@
 
 <style>
   .onion-controls {
-    padding: 5px 8px;
-    border-top: 1px solid #2e2e2e;
+    padding: 6px 8px;
+    border-left: 1px solid var(--border-soft, #3b3b44);
     min-width: 160px;
   }
 
@@ -90,18 +90,24 @@
     user-select: none;
   }
 
+  .toggle-label input[type="checkbox"] {
+    accent-color: var(--accent, #5293d6);
+    cursor: pointer;
+  }
+
   .section-label {
     font-size: 10px;
-    color: #666;
+    font-weight: 700;
+    color: var(--text-muted, #8a8a93);
     text-transform: uppercase;
-    letter-spacing: 0.5px;
+    letter-spacing: 0.09em;
   }
 
   .onion-fields {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    margin-top: 5px;
+    margin-top: 6px;
     padding-left: 2px;
   }
 
@@ -113,32 +119,35 @@
   }
 
   .field-name {
-    color: #555;
+    color: var(--text-muted, #8a8a93);
     min-width: 40px;
   }
 
   .onion-num {
     width: 40px;
-    background: #111;
-    color: #ccc;
-    border: 1px solid #3a3a3a;
+    background: var(--input-bg, #161619);
+    color: var(--input-fg, #e6e6ea);
+    border: 1px solid var(--input-border, #45454e);
     border-radius: 2px;
     padding: 1px 4px;
     font-size: 11px;
+    font-family: var(--font-mono, monospace);
     text-align: center;
     appearance: textfield;
   }
   .onion-num::-webkit-inner-spin-button,
   .onion-num::-webkit-outer-spin-button { appearance: none; }
+  .onion-num:focus { outline: none; border-color: var(--focus-ring, #5b9dd9); }
 
   .onion-opacity {
     flex: 1;
-    accent-color: #4a90d9;
+    accent-color: var(--accent, #5293d6);
     min-width: 0;
   }
 
   .opacity-pct {
-    color: #555;
+    color: var(--text-muted, #8a8a93);
+    font-family: var(--font-mono, monospace);
     font-size: 10px;
     min-width: 32px;
     text-align: right;

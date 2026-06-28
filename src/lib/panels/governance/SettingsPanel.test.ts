@@ -13,6 +13,7 @@ const DEFAULT: GovernanceSettings = {
   feedback_verbosity: 'region',
   default_onion_skin: false,
   history_limit: 100,
+  privacy_acked: false,
 };
 
 // ─── SettingsPanel ────────────────────────────────────────────────────────────

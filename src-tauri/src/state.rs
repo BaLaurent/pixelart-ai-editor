@@ -23,7 +23,7 @@ use drawkov_model::{
     FrameInfo, LayerInfo, PaletteInfo, Receipt, Revision, Settings,
 };
 use drawkov_persistence::Db;
-use drawkov_security::{generate_token, ConsentStore, RateLimiter, Token};
+use drawkov_security::{generate_token, is_valid_token, ConsentStore, RateLimiter, Token};
 
 // ─── EngineHandles ────────────────────────────────────────────────────────────
 
@@ -105,7 +105,7 @@ pub struct McpServerHandle {
     pub port: u16,
     /// URL-safe base64 bearer token — presented to the UI once on enable.
     pub token_encoded: String,
-    pub abort: tokio::task::AbortHandle,
+    pub abort: tauri::async_runtime::JoinHandle<()>,
 }
 
 // ─── AppState ────────────────────────────────────────────────────────────────
@@ -143,7 +143,7 @@ pub struct AppState {
     pub mcp_state: Arc<Mutex<Option<McpServerHandle>>>,
 
     /// Abort handle for the current update-watcher task.
-    pub update_watcher: Arc<Mutex<Option<tokio::task::AbortHandle>>>,
+    pub update_watcher: Arc<Mutex<Option<tauri::async_runtime::JoinHandle<()>>>>,
 
     /// Path to the crash-recovery slot (`<app_data>/recovery.drawkov`).
     pub recovery_path: PathBuf,
@@ -168,7 +168,7 @@ pub fn init_app_state(
     let handles = Arc::new(ArcSwap::new(Arc::new(EngineHandles { engine, sink })));
     let app_sink = Arc::new(AppCommandSink(Arc::clone(&handles)));
     let app_doc = Arc::new(AppDocRead(Arc::clone(&handles)));
-    let token = generate_token().expect("OS entropy available at startup");
+    let token = load_or_create_token(&db);
 
     let state = AppState {
         engine_handles: handles,
@@ -189,6 +189,29 @@ pub fn init_app_state(
     (state, updates)
 }
 
+/// Persistence key for the stable MCP bearer token in the settings KV store.
+pub(crate) const MCP_TOKEN_KEY: &str = "mcp_token";
+
+/// Load the persisted MCP bearer token, or generate and persist a fresh one.
+///
+/// The token is intentionally long-lived: a local MCP server gains nothing from
+/// rotating it on every launch, and a stable token keeps the operator's client
+/// configuration valid across restarts. A stored value is reused only if it
+/// still passes [`is_valid_token`]; otherwise (absent or corrupt) a fresh token
+/// is generated and saved.
+fn load_or_create_token(db: &Db) -> Token {
+    if let Ok(Some(stored)) = db.settings_get(MCP_TOKEN_KEY) {
+        if is_valid_token(&stored) {
+            return Token::from_string(stored);
+        }
+    }
+    let token = generate_token().expect("OS entropy available at startup");
+    // Best-effort persistence: a failure here is non-fatal (the in-memory token
+    // still works this session); the next launch simply regenerates.
+    let _ = db.settings_set(MCP_TOKEN_KEY, token.encoded());
+    token
+}
+
 /// Atomically replace the engine handles.
 ///
 /// After this call the stable `app_sink` and `app_doc` see the new engine.
@@ -198,4 +221,38 @@ pub fn swap_engine_handles(state: &AppState, engine: Engine, sink: CoreSink) {
     state
         .engine_handles
         .store(Arc::new(EngineHandles { engine, sink }));
+}
+
+#[cfg(test)]
+mod token_persistence_tests {
+    use super::*;
+
+    fn mem_db() -> Db {
+        Db::open(":memory:").expect("open in-memory db")
+    }
+
+    #[test]
+    fn token_is_generated_persisted_and_reused() {
+        let db = mem_db();
+        // First launch: nothing stored → generate and persist.
+        let first = load_or_create_token(&db).encoded().to_owned();
+        assert!(is_valid_token(&first));
+        // Simulated restart: same Db → identical token (stable across launches).
+        let second = load_or_create_token(&db).encoded().to_owned();
+        assert_eq!(first, second, "token must be stable across launches");
+    }
+
+    #[test]
+    fn corrupt_stored_token_is_regenerated_and_persisted() {
+        let db = mem_db();
+        db.settings_set(MCP_TOKEN_KEY, "short")
+            .expect("seed invalid token");
+        let token = load_or_create_token(&db);
+        assert!(
+            is_valid_token(token.encoded()),
+            "an invalid stored token must be replaced with a valid one"
+        );
+        let stored = db.settings_get(MCP_TOKEN_KEY).unwrap().unwrap();
+        assert_eq!(stored, token.encoded(), "the replacement must be persisted");
+    }
 }

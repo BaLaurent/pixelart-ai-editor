@@ -42,5 +42,6 @@ pub mod validate;
 pub use applier::create_initial_document;
 pub use engine::{start_engine, start_engine_blank, CoreSink, DocSnapshot, Engine};
 pub use history::RollbackMode;
+pub use ops::pixels::get_cel_pixels_from_doc;
 pub use queue::UpdateNotification;
 pub use state::EditorState;

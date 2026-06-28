@@ -25,8 +25,8 @@ struct DocUpdatedPayload {
 pub fn spawn_update_watcher(
     app: AppHandle,
     receiver: Receiver<UpdateNotification>,
-) -> tokio::task::AbortHandle {
-    let task = tokio::spawn(async move {
+) -> tauri::async_runtime::JoinHandle<()> {
+    let task = tauri::async_runtime::spawn(async move {
         loop {
             // Try to receive; if nothing is ready, yield for ~16 ms.
             match receiver.try_recv() {
@@ -69,7 +69,7 @@ pub fn spawn_update_watcher(
         }
     });
 
-    task.abort_handle()
+    task
 }
 
 /// Merge two dirty rectangles.

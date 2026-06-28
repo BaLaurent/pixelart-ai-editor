@@ -150,6 +150,29 @@ pub(crate) fn read_pixel_at_linked(
     doc.cels[cel_idx].buffer.get(x, y).unwrap_or([0u8; 4])
 }
 
+/// Read one layer×frame cel as a flat, row-major RGBA byte buffer
+/// (`doc.height * doc.width * 4` bytes).  Missing cels and out-of-range indices
+/// read as fully transparent.  Follows one level of `linked_cel_id`.
+///
+/// Per-cel counterpart to [`get_pixels_from_doc`] (which composites all visible
+/// layers): the WebGL renderer composites layers itself and needs each cel's
+/// raw pixels.
+pub fn get_cel_pixels_from_doc(doc: &Document, layer_idx: usize, frame_idx: usize) -> Vec<u8> {
+    let (w, h) = (doc.width, doc.height);
+    let mut out = vec![0u8; (w as usize) * (h as usize) * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let [r, g, b, a] = read_pixel_at_linked(doc, layer_idx, frame_idx, x, y);
+            let idx = ((y * w + x) * 4) as usize;
+            out[idx] = r;
+            out[idx + 1] = g;
+            out[idx + 2] = b;
+            out[idx + 3] = a;
+        }
+    }
+    out
+}
+
 /// Get (or create) a mutable `PixelBuffer` for `(frame_idx, layer_idx)`,
 /// following one level of `linked_cel_id` to the authoritative cel.
 pub(crate) fn get_cel_buffer_linked(

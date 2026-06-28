@@ -23,6 +23,22 @@ pub fn get_pixels(
     state.app_doc.get_pixels(x, y, w, h).map_err(Into::into)
 }
 
+/// Read one layer×frame cel as a flat row-major RGBA byte buffer
+/// (`docHeight * docWidth * 4` bytes).  `layer` is a layer index (defaults to
+/// the active layer when `None`); the renderer composites layers itself, so it
+/// needs each cel's raw pixels rather than the composited region `get_pixels`
+/// returns.
+#[tauri::command]
+pub fn get_cel_pixels(
+    state: State<AppState>,
+    layer: Option<usize>,
+    frame: usize,
+) -> Result<Vec<u8>, IpcError> {
+    let doc = state.app_doc.document_owned();
+    let layer_idx = layer.unwrap_or(doc.active_layer);
+    Ok(drawkov_core::get_cel_pixels_from_doc(&doc, layer_idx, frame))
+}
+
 #[tauri::command]
 pub fn get_layers(state: State<AppState>) -> Result<Vec<LayerInfo>, IpcError> {
     Ok(state.app_doc.layers())

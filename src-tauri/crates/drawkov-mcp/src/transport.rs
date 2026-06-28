@@ -505,10 +505,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unconsented_client_gives_401() {
+    async fn unconsented_client_allowed_by_default() {
         let port = 4006u16;
         let (app, t) = test_app(port, Arc::new(ConsentStore::new()));
-        // An ACTION (tools/call) from an unconsented session must be blocked.
+        // Allow-by-default: an ACTION (tools/call) from a never-granted session passes.
         let body = serde_json::json!({
             "jsonrpc": "2.0", "id": 1,
             "method": "tools/call",
@@ -520,6 +520,31 @@ mod tests {
             .header("host", host_header(port))
             .header("authorization", bearer(&t))
             .header("mcp-session-id", "sess-x")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn blacklisted_client_gives_401() {
+        let port = 4016u16;
+        let consent = Arc::new(ConsentStore::new());
+        consent.deny("sess-blocked");
+        let (app, t) = test_app(port, Arc::clone(&consent));
+        // A blacklisted session is blocked even for an otherwise-allowed action.
+        let body = serde_json::json!({
+            "jsonrpc": "2.0", "id": 1,
+            "method": "tools/call",
+            "params": { "name": "draw_pixel", "arguments": {} }
+        });
+        let req = Request::builder()
+            .uri("/mcp")
+            .method("POST")
+            .header("host", host_header(port))
+            .header("authorization", bearer(&t))
+            .header("mcp-session-id", "sess-blocked")
             .header("content-type", "application/json")
             .body(Body::from(body.to_string()))
             .unwrap();

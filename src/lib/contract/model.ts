@@ -229,6 +229,16 @@ export interface CmdDeleteSelection {
   type: 'delete_selection';
 }
 
+export interface CmdSelectMask {
+  type: 'select_mask';
+  layer?: number | null;
+  pixels: Coord[];
+}
+
+export interface CmdClearSelection {
+  type: 'clear_selection';
+}
+
 // --- layers ---
 
 export interface CmdNewLayer {
@@ -405,6 +415,8 @@ export type Command =
   | CmdCopy
   | CmdPaste
   | CmdDeleteSelection
+  | CmdSelectMask
+  | CmdClearSelection
   | CmdNewLayer
   | CmdDeleteLayer
   | CmdRenameLayer

@@ -1,85 +1,72 @@
-//! Bearer token lifecycle: generation, constant-time verification, TTL, rotation.
+//! Bearer token lifecycle: generation, constant-time verification, persistence-friendly wrapping.
 //!
 //! # Design
-//! - 32 bytes (256 bits) of OS entropy via `getrandom`.
-//! - URL-safe base64 (no padding) encoding for transport.
-//! - Constant-time comparison via `subtle` — no early return on length mismatch.
-//! - Raw bytes and encoding are zeroed on drop via `ptr::write_volatile`.
+//! - Generated tokens are 32 bytes (256 bits) of OS entropy via `getrandom`,
+//!   encoded as URL-safe base64 (no padding) → 43 characters.
+//! - User-defined tokens are accepted verbatim once validated via [`is_valid_token`].
+//! - Constant-time comparison via `subtle` — no early return on content mismatch.
+//! - The encoded secret is zeroed on drop via `ptr::write_volatile`.
 //! - Token is never `Clone`, `Debug`, or serde-able; it must not leak.
-
-use std::time::{Duration, Instant};
+//! - Tokens do **not** expire. The MCP server is local-only, so a stable,
+//!   persistable token avoids tearing down the operator's client configuration
+//!   on every launch.
 
 use base64::Engine;
 use subtle::{Choice, ConstantTimeEq};
 
-/// Default token lifetime: 8 hours.
-pub const DEFAULT_TTL: Duration = Duration::from_secs(8 * 3600);
-
-/// Number of raw entropy bytes (256 bits — well above the 128-bit floor).
+/// Number of raw entropy bytes for generated tokens (256 bits — well above the 128-bit floor).
 const TOKEN_BYTES: usize = 32;
 
 /// URL-safe base64 without padding of 32 bytes = 43 characters.
 const ENCODED_LEN: usize = 43;
 
+/// Minimum length of an acceptable bearer token (generated or user-defined).
+pub const MIN_TOKEN_LEN: usize = 16;
+
+/// Maximum length of an acceptable bearer token.
+pub const MAX_TOKEN_LEN: usize = 256;
+
 /// The server-side bearer token.
 ///
-/// Only one instance is active per server launch. Store behind an
-/// `Arc<parking_lot::RwLock<Token>>` so the MCP layer can read-verify concurrently
-/// and the operator can rotate on demand.
+/// Store behind an `Arc<parking_lot::RwLock<Token>>` so the MCP layer can
+/// read-verify concurrently while the operator rotates or overrides it.
 ///
 /// Never serialised, never cloned, never debugged.
 pub struct Token {
-    /// Raw entropy — zeroed on drop.
-    raw: [u8; TOKEN_BYTES],
-    /// URL-safe base64 (no padding) of `raw` — zeroed on drop.
+    /// The bearer string clients present — zeroed on drop.
     encoded: String,
-    created_at: Instant,
-    ttl: Duration,
 }
 
 impl Token {
-    fn from_raw(raw: [u8; TOKEN_BYTES], ttl: Duration) -> Self {
-        let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw);
-        debug_assert_eq!(encoded.len(), ENCODED_LEN);
-        Token {
-            raw,
-            encoded,
-            created_at: Instant::now(),
-            ttl,
-        }
+    /// Wrap an existing bearer string (loaded from persistence or supplied by the operator).
+    ///
+    /// The caller is responsible for validating untrusted input via
+    /// [`is_valid_token`]; this constructor stores the value verbatim.
+    pub fn from_string(encoded: String) -> Self {
+        Token { encoded }
     }
 
-    /// True if the token's TTL has elapsed.
-    pub fn is_expired(&self) -> bool {
-        self.created_at.elapsed() >= self.ttl
-    }
-
-    /// The URL-safe base64 representation of this token (the bearer string).
+    /// The bearer string clients must present in the `Authorization` header.
     pub fn encoded(&self) -> &str {
         &self.encoded
     }
 
-    /// Replace this token's entropy, encoding, and creation time in-place.
+    /// Replace this token's value with a freshly generated random one in place.
     ///
-    /// The old bearer string is immediately invalidated; any in-flight requests
-    /// carrying the old string will fail the next `verify_bearer` call.
+    /// The old bearer string is zeroed and immediately invalidated; any in-flight
+    /// requests carrying it will fail the next `verify_bearer` call.
     pub fn rotate(&mut self) -> Result<(), getrandom::Error> {
-        let mut new_raw = [0u8; TOKEN_BYTES];
-        getrandom::fill(&mut new_raw)?;
-        // Zeroize old secret material before overwriting.
-        zeroize_bytes(&mut self.raw);
-        // SAFETY: zeroing is done before drop; the bytes remain valid UTF-8 (0x00 is valid).
+        let fresh = random_encoded()?;
+        // SAFETY: the old bytes are zeroed immediately before being overwritten;
+        // 0x00 is valid UTF-8, so the String stays well-formed in between.
         unsafe { zeroize_str(&mut self.encoded) };
-        self.raw = new_raw;
-        self.encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(new_raw);
-        self.created_at = Instant::now();
+        self.encoded = fresh;
         Ok(())
     }
 }
 
 impl Drop for Token {
     fn drop(&mut self) {
-        zeroize_bytes(&mut self.raw);
         // SAFETY: bytes are zeroed immediately before the String is deallocated.
         unsafe { zeroize_str(&mut self.encoded) };
     }
@@ -104,45 +91,60 @@ unsafe fn zeroize_str(s: &mut str) {
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
-/// Generate a new token with the default 8-hour TTL.
+/// Generate a fresh random token: 43-char URL-safe base64 of 256 bits of entropy.
 pub fn generate_token() -> Result<Token, getrandom::Error> {
-    generate_token_with_ttl(DEFAULT_TTL)
+    Ok(Token::from_string(random_encoded()?))
 }
 
-/// Generate a new token with an explicit TTL (useful for testing short-lived tokens).
-pub fn generate_token_with_ttl(ttl: Duration) -> Result<Token, getrandom::Error> {
+/// Produce a fresh URL-safe base64 token string, zeroing the intermediate entropy.
+fn random_encoded() -> Result<String, getrandom::Error> {
     let mut raw = [0u8; TOKEN_BYTES];
     getrandom::fill(&mut raw)?;
-    Ok(Token::from_raw(raw, ttl))
+    let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw);
+    debug_assert_eq!(encoded.len(), ENCODED_LEN);
+    zeroize_bytes(&mut raw);
+    Ok(encoded)
+}
+
+/// True if `value` is acceptable as a user-defined bearer token.
+///
+/// Requires 16–256 characters, all visible ASCII (`0x21..=0x7e`) — i.e. no
+/// spaces or control characters, so the value is always a legal HTTP header value.
+pub fn is_valid_token(value: &str) -> bool {
+    let len = value.len();
+    len >= MIN_TOKEN_LEN
+        && len <= MAX_TOKEN_LEN
+        && value.bytes().all(|b| (0x21..=0x7e).contains(&b))
 }
 
 /// Verify a bearer string against the active token in **constant time**.
 ///
-/// - Does not short-circuit on length mismatch; always compares `ENCODED_LEN` bytes.
-/// - Returns `false` for expired tokens (expiry check is on public wall-clock state,
-///   not on the secret bytes).
+/// - Copies both sides into fixed-size buffers so the comparison runs the same
+///   number of iterations regardless of the presented length — timing does not
+///   reveal where the first differing byte is.
+/// - Length equality is folded into the result via a `Choice` (token length is
+///   public state, not a secret).
 pub fn verify_bearer(presented: &str, token: &Token) -> bool {
     let expected = token.encoded.as_bytes();
-    debug_assert_eq!(expected.len(), ENCODED_LEN);
-
     let presented_bytes = presented.as_bytes();
 
-    // Pad `presented` to exactly ENCODED_LEN so the comparison always runs the same
-    // number of iterations (no early-exit on length mismatch).
-    let mut padded = [0u8; ENCODED_LEN];
-    let copy_len = presented_bytes.len().min(ENCODED_LEN);
-    padded[..copy_len].copy_from_slice(&presented_bytes[..copy_len]);
+    // Defensive: a token longer than the cap can never have been accepted.
+    if expected.len() > MAX_TOKEN_LEN {
+        return false;
+    }
 
-    // Length must match — encoded as a Choice so it feeds into the AND without branching.
-    let len_ok: Choice = Choice::from((presented_bytes.len() == ENCODED_LEN) as u8);
+    let mut a = [0u8; MAX_TOKEN_LEN];
+    let mut b = [0u8; MAX_TOKEN_LEN];
+    let copy_len = presented_bytes.len().min(MAX_TOKEN_LEN);
+    a[..copy_len].copy_from_slice(&presented_bytes[..copy_len]);
+    b[..expected.len()].copy_from_slice(expected);
 
-    // Byte-level constant-time compare (subtle's [u8]::ct_eq sees equal lengths here).
-    let content_ok: Choice = expected.ct_eq(&padded[..]);
+    // Length must match — encoded as a Choice so it feeds the AND without branching.
+    let len_ok: Choice = Choice::from((presented_bytes.len() == expected.len()) as u8);
+    // Byte-level constant-time compare over equal-length buffers.
+    let content_ok: Choice = a.ct_eq(&b);
 
-    // Expiry is wall-clock public state, not a secret — safe to branch after the CT compare.
-    let not_expired: Choice = Choice::from((!token.is_expired()) as u8);
-
-    bool::from(len_ok & content_ok & not_expired)
+    bool::from(len_ok & content_ok)
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -173,10 +175,17 @@ mod tests {
     }
 
     #[test]
+    fn generated_token_never_expires() {
+        // No TTL: the freshly generated bearer is and stays valid.
+        let token = generate_token().unwrap();
+        assert!(verify_bearer(token.encoded(), &token));
+    }
+
+    #[test]
     fn wrong_content_rejected() {
         let token = generate_token().unwrap();
         let mut wrong = token.encoded().to_owned();
-        // Flip one character
+        // Flip one character.
         let len = wrong.len();
         let c = wrong.remove(len - 1);
         let replacement = if c == 'A' { 'B' } else { 'A' };
@@ -187,24 +196,42 @@ mod tests {
     #[test]
     fn wrong_length_rejected_without_panic() {
         let token = generate_token().unwrap();
-        // Empty string
+        // Empty string.
         assert!(!verify_bearer("", &token));
-        // One char short
+        // One char short.
         let short = &token.encoded()[..ENCODED_LEN - 1];
         assert!(!verify_bearer(short, &token));
-        // One char long
+        // One char long.
         let long = format!("{}X", token.encoded());
         assert!(!verify_bearer(&long, &token));
-        // Much longer
-        assert!(!verify_bearer(&"x".repeat(200), &token));
+        // Much longer than the cap.
+        assert!(!verify_bearer(&"x".repeat(MAX_TOKEN_LEN + 50), &token));
     }
 
     #[test]
-    fn expired_token_is_invalid() {
-        // TTL of zero — already expired by the time we check.
-        let token = generate_token_with_ttl(Duration::ZERO).unwrap();
-        // Even the correct bearer is rejected when expired.
-        assert!(!verify_bearer(token.encoded(), &token));
+    fn from_string_round_trips_and_verifies() {
+        let custom = "my-fixed-local-token-1234".to_owned();
+        let token = Token::from_string(custom.clone());
+        assert_eq!(token.encoded(), custom);
+        assert!(verify_bearer(&custom, &token));
+        assert!(!verify_bearer("my-fixed-local-token-9999", &token));
+    }
+
+    #[test]
+    fn is_valid_token_boundaries() {
+        // Too short.
+        assert!(!is_valid_token(&"a".repeat(MIN_TOKEN_LEN - 1)));
+        // Minimum length OK.
+        assert!(is_valid_token(&"a".repeat(MIN_TOKEN_LEN)));
+        // Maximum length OK.
+        assert!(is_valid_token(&"a".repeat(MAX_TOKEN_LEN)));
+        // Too long.
+        assert!(!is_valid_token(&"a".repeat(MAX_TOKEN_LEN + 1)));
+        // Spaces and control characters rejected.
+        assert!(!is_valid_token("has a space in it ok"));
+        assert!(!is_valid_token("has\ttab\tcharacters!!"));
+        // Generated tokens are always valid.
+        assert!(is_valid_token(generate_token().unwrap().encoded()));
     }
 
     #[test]

@@ -4,13 +4,14 @@ use drawkov_model::Settings;
 use drawkov_persistence::Db;
 use drawkov_security::{ConsentStore, Mode};
 
-/// Verify that an unconsented client is not accessible via ConsentStore::mode.
+/// An unconsented client is allowed at the default level (allow-by-default policy).
 #[test]
-fn unconsented_client_has_no_mode() {
+fn unconsented_client_allowed_by_default() {
     let store = ConsentStore::new();
-    assert!(
-        store.mode("unknown-client").is_none(),
-        "unconsented client must have no consent mode"
+    assert_eq!(
+        store.mode("unknown-client"),
+        Some(Mode::Rw),
+        "an unconsented client is allowed by default"
     );
 }
 
@@ -32,19 +33,19 @@ fn grant_ro_then_escalate_to_rw() {
     );
 }
 
-/// Revoke consent and verify it takes effect immediately.
+/// Blacklist (deny) a client and verify it takes effect immediately.
 #[test]
-fn revoke_cuts_consent_immediately() {
+fn deny_cuts_consent_immediately() {
     let store = ConsentStore::new();
     let id = "client-xyz";
 
     store.grant(id, Mode::Rw);
     assert_eq!(store.mode(id), Some(Mode::Rw));
 
-    store.revoke(id);
+    store.deny(id);
     assert!(
         store.mode(id).is_none(),
-        "consent must be gone immediately after revoke"
+        "consent must be gone immediately after blacklist"
     );
 }
 
@@ -109,10 +110,11 @@ fn multiple_clients_have_independent_consent() {
 
     assert_eq!(store.mode("client-ro"), Some(Mode::Ro));
     assert_eq!(store.mode("client-rw"), Some(Mode::Rw));
-    assert!(store.mode("client-none").is_none());
+    // A client with no explicit override is allowed at the default level.
+    assert_eq!(store.mode("client-none"), Some(Mode::Rw));
 
-    // Revoking one does not affect the other.
-    store.revoke("client-ro");
+    // Blacklisting one does not affect the other.
+    store.deny("client-ro");
     assert!(store.mode("client-ro").is_none());
     assert_eq!(store.mode("client-rw"), Some(Mode::Rw));
 }

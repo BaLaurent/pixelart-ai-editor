@@ -224,17 +224,19 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 6px 8px;
-    border-bottom: 1px solid var(--border, #333);
+    height: var(--header-h, 27px);
+    padding: 0 6px;
+    background: linear-gradient(var(--header-bg-2, #3a3a42), var(--header-bg, #323239));
+    border-bottom: 1px solid var(--border, #141417);
     flex-shrink: 0;
   }
 
   .panel-title {
-    font-size: 11px;
+    font-size: 10px;
     font-weight: 700;
     text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--text-muted, #aaa);
+    letter-spacing: 0.09em;
+    color: var(--text-muted, #8a8a93);
     flex: 1;
   }
 
@@ -244,13 +246,13 @@
   }
 
   .toolbar-btn {
-    background: var(--btn-bg, #2a2a2a);
-    border: 1px solid var(--border, #444);
-    color: var(--text, #ddd);
-    padding: 3px 8px;
-    font-size: 11px;
+    background: var(--btn-bg, #36363d);
+    border: 1px solid var(--border-soft, #3b3b44);
+    color: var(--text, #d2d2d7);
+    padding: 2px 7px;
+    font-size: 10px;
     cursor: pointer;
-    border-radius: 2px;
+    border-radius: 3px;
     white-space: nowrap;
   }
 

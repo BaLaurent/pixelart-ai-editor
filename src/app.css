@@ -4,24 +4,87 @@
   padding: 0;
 }
 
+/* ===========================================================================
+   Drawkov design tokens — a cohesive professional dark editor theme,
+   in the spirit of Aseprite / GIMP. Panels reference these via
+   `var(--token, fallback)`, so changing them here re-skins the whole app.
+   =========================================================================== */
 :root {
-  --timeline-h: 160px;
-  --panel-bg:   #1a1a1a;
-  --border:     #333;
-  --text:       #ddd;
-  --text-muted: #888;
-  --btn-bg:     #2a2a2a;
-  --btn-hover:  #3a3a3a;
-  --danger:     #ff5555;
-  --font-ui:    system-ui, sans-serif;
+  /* Surfaces — darkest (canvas backdrop) to lightest (raised controls) */
+  --bg-app:        #1c1c1f;   /* window chrome behind everything            */
+  --bg-canvas:     #15151a;   /* the canvas viewport                        */
+  --panel-bg:      #26262b;   /* dock panel face                            */
+  --panel-bg-2:    #2e2e34;   /* raised areas within a panel                */
+  --header-bg:     #323239;   /* dock / section title bars                  */
+  --header-bg-2:   #3a3a42;   /* title-bar gradient highlight               */
+  --menubar-bg:    #2a2a30;   /* top menu bar                               */
+  --statusbar-bg:  #1f1f24;   /* bottom status bar                          */
+
+  /* Rows (lists: layers, frames) */
+  --row-bg:        #26262b;
+  --row-hover:     #31313a;
+  --row-active:    #30507c;   /* selected item (cool blue)                  */
+  --group-bg:      #2b2b31;
+
+  /* Separators */
+  --border:        #141417;   /* hard separators between major regions      */
+  --border-soft:   #3b3b44;   /* subtle dividers inside panels              */
+
+  /* Text */
+  --text:          #d2d2d7;
+  --text-muted:    #8a8a93;
+  --text-faint:    #66666e;
+  --panel-fg:      #d2d2d7;
+  --panel-fg-dim:  #8a8a93;
+  --label-fg:      #9a9aa2;
+  --value-fg:      #e2e2e6;
+
+  /* Buttons */
+  --btn-bg:        #36363d;
+  --btn-hover:     #43434c;
+  --btn-active:    #2c2c33;
+  --btn-fg:        #d2d2d7;
+
+  /* Inputs */
+  --input-bg:      #161619;
+  --input-fg:      #e6e6ea;
+  --input-border:  #45454e;
+
+  /* Accents */
+  --accent:        #5293d6;   /* primary accent / focus / active            */
+  --accent-strong: #3471b0;
+  --accent-soft:   #2f4d72;
+  --focus-ring:    #5b9dd9;
+  --warn:          #e6a13c;
+  --danger:        #e0575b;
+
+  /* Left tool palette */
+  --toolbar-bg:            #222227;
+  --toolbar-border:        #141417;
+  --toolbar-fg:            #c4c4cb;
+  --toolbar-hover:         #31313a;
+  --toolbar-hover-border:  #45454e;
+  --toolbar-active-bg:     #3471b0;
+  --toolbar-active-border: #5b9dd9;
+
+  /* Typography */
+  --font-ui:   system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, "JetBrains Mono", "SF Mono", "Cascadia Code", Menlo, monospace;
+
+  /* Metrics */
+  --header-h:    27px;   /* dock/menu title-bar height   */
+  --statusbar-h: 22px;
 }
 
 html, body {
-  background: #1a1a1a;
-  color: #e0e0e0;
+  background: var(--bg-app);
+  color: var(--text);
   font-family: var(--font-ui);
+  font-size: 12px;
   height: 100dvh;
   overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 #app {
@@ -31,8 +94,20 @@ html, body {
   overflow: hidden;
 }
 
-/* Scrollbar styling for dark panels */
-::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: #111; }
-::-webkit-scrollbar-thumb { background: #444; border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: #666; }
+/* Numeric / code fields read better monospaced */
+input[type="text"][inputmode="numeric"],
+input[type="number"],
+.mono { font-family: var(--font-mono); }
+
+/* Scrollbars — thin, dark, unobtrusive */
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: #44444d;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: 6px;
+}
+::-webkit-scrollbar-thumb:hover { background: #5a5a64; background-clip: padding-box; }
+::-webkit-scrollbar-corner { background: transparent; }
+* { scrollbar-width: thin; scrollbar-color: #44444d transparent; }

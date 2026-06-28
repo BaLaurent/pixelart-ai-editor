@@ -200,3 +200,192 @@ fn update_channel_receives_notification() {
         "notification must carry positive revision"
     );
 }
+
+/// The frontend sends every mutation as a JSON `Command` through `submit_command`.
+/// Verify the exact wire payload the pencil tool emits deserializes into the
+/// `Command` enum and applies to the engine.  This is the path that was broken
+/// when `submit_command` was missing: clicks produced commands that hit no
+/// backend handler.
+#[test]
+fn frontend_wire_payload_deserializes_and_applies() {
+    let settings = Settings::default();
+    let (engine, sink, _updates) =
+        start_engine_blank(16, 16, ColorMode::Rgba, None, settings.history_limit);
+
+    // Exactly what `submitCommand({ type: 'set_pixels', ... })` serializes.
+    let wire = r##"{"type":"set_pixels","layer":null,"pixels":[{"at":{"x":3,"y":7},"color":"#ff0080ff"}]}"##;
+    let cmd: Command = serde_json::from_str(wire).expect("frontend payload must deserialize");
+
+    let receipt = sink
+        .submit(Actor::Human, cmd, None)
+        .expect("dispatched command must apply");
+    assert_eq!(receipt.affected, 1, "one pixel affected");
+
+    let snap = engine.snapshot();
+    let pixels = snap.get_pixels(3, 7, 1, 1).expect("get_pixels");
+    assert_eq!(pixels, vec![Color::Rgba(255, 0, 128, 255)]);
+}
+
+// ── Selection: mask-based constraint + actions ───────────────────────────────
+
+/// A draw spanning in/out of the selection only paints inside it.
+#[test]
+fn selection_constrains_drawing() {
+    let settings = Settings::default();
+    let (engine, sink, _u) =
+        start_engine_blank(16, 16, ColorMode::Rgba, None, settings.history_limit);
+
+    sink.submit(
+        Actor::Human,
+        Command::SelectRegion {
+            layer: None,
+            from: Coord { x: 2, y: 2 },
+            to: Coord { x: 5, y: 5 },
+        },
+        None,
+    )
+    .unwrap();
+
+    // Draw a full-width line across row y=3.
+    sink.submit(
+        Actor::Human,
+        Command::DrawLine {
+            layer: None,
+            from: Coord { x: 0, y: 3 },
+            to: Coord { x: 15, y: 3 },
+            color: Color::Rgba(255, 0, 0, 255),
+        },
+        None,
+    )
+    .unwrap();
+
+    let snap = engine.snapshot();
+    for x in 2..=5 {
+        assert_eq!(
+            snap.get_pixels(x, 3, 1, 1).unwrap(),
+            vec![Color::Rgba(255, 0, 0, 255)],
+            "x={x} inside selection must be painted"
+        );
+    }
+    for x in [0u32, 1, 6, 15] {
+        let p = snap.get_pixels(x, 3, 1, 1).unwrap();
+        assert!(
+            p.is_empty() || p[0] == Color::Rgba(0, 0, 0, 0),
+            "x={x} outside selection must stay clear: {p:?}"
+        );
+    }
+}
+
+/// A freeform mask constrains drawing to exactly the masked pixels.
+#[test]
+fn freeform_mask_constrains_drawing() {
+    let settings = Settings::default();
+    let (engine, sink, _u) =
+        start_engine_blank(16, 16, ColorMode::Rgba, None, settings.history_limit);
+
+    sink.submit(
+        Actor::Human,
+        Command::SelectMask {
+            layer: None,
+            pixels: vec![Coord { x: 4, y: 4 }, Coord { x: 5, y: 4 }],
+        },
+        None,
+    )
+    .unwrap();
+
+    sink.submit(
+        Actor::Human,
+        Command::DrawRect {
+            layer: None,
+            from: Coord { x: 0, y: 0 },
+            to: Coord { x: 15, y: 15 },
+            color: Color::Rgba(0, 255, 0, 255),
+            filled: true,
+        },
+        None,
+    )
+    .unwrap();
+
+    let snap = engine.snapshot();
+    assert_eq!(snap.get_pixels(4, 4, 1, 1).unwrap(), vec![Color::Rgba(0, 255, 0, 255)]);
+    assert_eq!(snap.get_pixels(5, 4, 1, 1).unwrap(), vec![Color::Rgba(0, 255, 0, 255)]);
+    let other = snap.get_pixels(0, 0, 1, 1).unwrap();
+    assert!(
+        other.is_empty() || other[0] == Color::Rgba(0, 0, 0, 0),
+        "unmasked pixel must stay clear: {other:?}"
+    );
+}
+
+/// Clearing the selection lifts the drawing constraint.
+#[test]
+fn clear_selection_lifts_constraint() {
+    let settings = Settings::default();
+    let (engine, sink, _u) =
+        start_engine_blank(16, 16, ColorMode::Rgba, None, settings.history_limit);
+
+    sink.submit(
+        Actor::Human,
+        Command::SelectRegion {
+            layer: None,
+            from: Coord { x: 0, y: 0 },
+            to: Coord { x: 0, y: 0 },
+        },
+        None,
+    )
+    .unwrap();
+    sink.submit(Actor::Human, Command::ClearSelection, None).unwrap();
+
+    sink.submit(
+        Actor::Human,
+        Command::DrawPixel {
+            layer: None,
+            at: Coord { x: 9, y: 9 },
+            color: Color::Rgba(1, 2, 3, 255),
+        },
+        None,
+    )
+    .unwrap();
+
+    let snap = engine.snapshot();
+    assert_eq!(snap.get_pixels(9, 9, 1, 1).unwrap(), vec![Color::Rgba(1, 2, 3, 255)]);
+}
+
+/// Copy a selection then paste it at a new location.
+#[test]
+fn copy_then_paste_round_trip() {
+    let settings = Settings::default();
+    let (engine, sink, _u) =
+        start_engine_blank(16, 16, ColorMode::Rgba, None, settings.history_limit);
+
+    sink.submit(
+        Actor::Human,
+        Command::DrawPixel {
+            layer: None,
+            at: Coord { x: 1, y: 1 },
+            color: Color::Rgba(7, 8, 9, 255),
+        },
+        None,
+    )
+    .unwrap();
+    sink.submit(
+        Actor::Human,
+        Command::SelectRegion {
+            layer: None,
+            from: Coord { x: 1, y: 1 },
+            to: Coord { x: 1, y: 1 },
+        },
+        None,
+    )
+    .unwrap();
+    sink.submit(Actor::Human, Command::Copy, None).unwrap();
+    sink.submit(
+        Actor::Human,
+        Command::Paste { at: Some(Coord { x: 10, y: 10 }), layer: None },
+        None,
+    )
+    .unwrap();
+
+    let snap = engine.snapshot();
+    assert_eq!(snap.get_pixels(10, 10, 1, 1).unwrap(), vec![Color::Rgba(7, 8, 9, 255)]);
+    assert_eq!(snap.get_pixels(1, 1, 1, 1).unwrap(), vec![Color::Rgba(7, 8, 9, 255)]);
+}

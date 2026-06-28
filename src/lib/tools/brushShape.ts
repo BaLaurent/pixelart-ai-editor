@@ -15,7 +15,7 @@ export function getBrushPixels(
   canvasWidth: number,
   canvasHeight: number,
 ): Coord[] {
-  const { size, dithering, pattern } = brush;
+  const { size, dithering, pattern, invert } = brush;
 
   if (size <= 1) {
     // Skip pattern filtering for single-pixel brush
@@ -35,7 +35,7 @@ export function getBrushPixels(
       const x = center.x + dx;
       const y = center.y + dy;
       if (x < 0 || y < 0 || x >= canvasWidth || y >= canvasHeight) continue;
-      if (dithering && pattern !== null && !patternHit(x, y, pattern)) continue;
+      if (dithering && pattern !== null && patternHit(x, y, pattern) === invert) continue;
       pixels.push({ x, y });
     }
   }
@@ -53,6 +53,7 @@ function patternHit(x: number, y: number, pattern: BrushPattern): boolean {
     case 'dots':         return x % 3 === 0 && y % 3 === 0;
     case 'horizontal':   return y % 2 === 0;
     case 'vertical':     return x % 2 === 0;
-    case 'diagonal':     return ((x - y) % 3 + 3) % 3 === 0;
+    case 'diagonal_down': return ((x - y) % 3 + 3) % 3 === 0;
+    case 'diagonal_up':   return ((x + y) % 3 + 3) % 3 === 0;
   }
 }

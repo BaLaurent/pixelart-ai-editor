@@ -16,7 +16,7 @@ function ctx(): ToolCtx {
     view: VIEW,
     color: '#ff8800ff',
     layer: null,
-    brush: { size: 1, dithering: false, pattern: null },
+    brush: { size: 1, dithering: false, pattern: null, invert: false },
   };
 }
 

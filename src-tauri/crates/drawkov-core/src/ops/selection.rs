@@ -11,16 +11,16 @@
 //! `MoveSelection` changes both pixels and `editor.selection`, so it uses
 //! `Patch::Compound` to atomically capture both sides.
 
-use drawkov_model::{CoreError, Document, PixelBuffer};
-
 use crate::history::{MetaPatch, Patch, PixelPatch};
 use crate::ops::pixels::{get_cel_buffer_linked, read_pixel_at_linked};
 use crate::state::{ClipboardBuffer, EditorState, SelectionRegion};
 use crate::validate;
+use drawkov_model::{CoreError, Document, PixelBuffer};
+use std::collections::BTreeSet;
 
 // ─── SelectRegion ──────────────────────────────────────────────────────────
 
-/// Set (or replace) the active selection region.
+/// Set (or replace) the active selection from a rectangular region.
 pub fn apply_select_region(
     doc: &Document,
     editor: &mut EditorState,
@@ -31,18 +31,55 @@ pub fn apply_select_region(
     let layer_idx = validate::resolve_layer(layer, doc);
     validate::validate_layer_exists(layer_idx, doc)?;
 
-    let inv = Patch::meta(MetaPatch::selection(editor.selection.clone()));
-
-    let new_sel = SelectionRegion {
+    let new_sel = SelectionRegion::from_rect(
         layer_idx,
-        x1: from.x,
-        y1: from.y,
-        x2: to.x,
-        y2: to.y,
-    };
-    editor.selection = Some(new_sel.clone());
+        (from.x, from.y),
+        (to.x, to.y),
+        doc.width,
+        doc.height,
+    );
+    Ok(set_selection(editor, new_sel))
+}
 
+// ─── SelectMask ──────────────────────────────────────────────────────────────
+
+/// Set (or replace) the active selection from an explicit pixel mask (lasso / wand).
+pub fn apply_select_mask(
+    doc: &Document,
+    editor: &mut EditorState,
+    layer: Option<usize>,
+    pixels: Vec<drawkov_model::Coord>,
+) -> Result<(Patch, Patch, u64), CoreError> {
+    let layer_idx = validate::resolve_layer(layer, doc);
+    validate::validate_layer_exists(layer_idx, doc)?;
+
+    let new_sel = SelectionRegion::from_pixels(
+        layer_idx,
+        pixels.into_iter().map(|c| (c.x, c.y)),
+        doc.width,
+        doc.height,
+    );
+    Ok(set_selection(editor, new_sel))
+}
+
+/// Replace the active selection, returning `(inv, dir, 0)` selection patches.
+fn set_selection(editor: &mut EditorState, new_sel: SelectionRegion) -> (Patch, Patch, u64) {
+    let inv = Patch::meta(MetaPatch::selection(editor.selection.clone()));
+    editor.selection = Some(new_sel.clone());
     let dir = Patch::meta(MetaPatch::selection(Some(new_sel)));
+    (inv, dir, 0)
+}
+
+// ─── ClearSelection ──────────────────────────────────────────────────────────
+
+/// Clear the active selection (deselect). Pixels are untouched.
+pub fn apply_clear_selection(
+    _doc: &Document,
+    editor: &mut EditorState,
+) -> Result<(Patch, Patch, u64), CoreError> {
+    let inv = Patch::meta(MetaPatch::selection(editor.selection.clone()));
+    editor.selection = None;
+    let dir = Patch::meta(MetaPatch::selection(None));
     Ok((inv, dir, 0))
 }
 
@@ -51,7 +88,7 @@ pub fn apply_select_region(
 /// Translate the current selection by `(dx, dy)` pixels.
 ///
 /// Pixels at source positions are erased; they are written at destination
-/// positions (clipped to canvas bounds).  The selection region moves too.
+/// positions (clipped to canvas bounds). The selection mask moves too.
 pub fn apply_move_selection(
     doc: &mut Document,
     editor: &mut EditorState,
@@ -70,65 +107,53 @@ pub fn apply_move_selection(
     let frame_idx = doc.active_frame;
     let (w, h) = (doc.width, doc.height);
 
-    let x_min = sel.x_min();
-    let y_min = sel.y_min();
-    let x_max = sel.x_max();
-    let y_max = sel.y_max();
+    // Lift (src, color) for every selected pixel (all already in bounds).
+    let lifted: Vec<(u32, u32, [u8; 4])> = sel
+        .pixels
+        .iter()
+        .map(|&(x, y)| (x, y, read_pixel_at_linked(doc, layer_idx, frame_idx, x, y)))
+        .collect();
 
-    // Collect all (src_pos, old_color) for pixels in the selection.
-    let mut lifted: Vec<(u32, u32, [u8; 4])> = Vec::new();
-    for y in y_min..=y_max {
-        for x in x_min..=x_max {
-            if x < w && y < h {
-                let raw = read_pixel_at_linked(doc, layer_idx, frame_idx, x, y);
-                lifted.push((x, y, raw));
-            }
-        }
-    }
-
-    // For each lifted pixel, compute destination.
+    // Destination writes + translated mask (clipped to canvas).
     let mut dest_writes: Vec<(u32, u32, [u8; 4])> = Vec::new();
+    let mut new_pixels: BTreeSet<(u32, u32)> = BTreeSet::new();
     for &(sx, sy, raw) in &lifted {
         let dx2 = sx as i64 + dx as i64;
         let dy2 = sy as i64 + dy as i64;
         if dx2 >= 0 && dy2 >= 0 && (dx2 as u32) < w && (dy2 as u32) < h {
             dest_writes.push((dx2 as u32, dy2 as u32, raw));
+            new_pixels.insert((dx2 as u32, dy2 as u32));
         }
     }
 
-    // Capture the OLD values at DESTINATION positions (for inverse).
+    // Old values at destination positions (for the inverse patch).
     let old_dest_values: Vec<(u32, u32, [u8; 4])> = dest_writes
         .iter()
         .map(|&(x, y, _)| (x, y, read_pixel_at_linked(doc, layer_idx, frame_idx, x, y)))
         .collect();
 
-    // ── Apply: erase source pixels, write to destination ──────────────────
+    // Apply: erase sources, then write destinations.
     {
         let buf = get_cel_buffer_linked(doc, frame_idx, layer_idx)?;
-        // Erase sources.
         for &(x, y, _) in &lifted {
             buf.set(x, y, [0u8; 4]);
         }
-        // Write destinations.
         for &(x, y, raw) in &dest_writes {
             buf.set(x, y, raw);
         }
     }
 
-    // Build pixel patches:
-    // direct: src→transparent, dest→lifted_color
-    // inverse: dest→old_dest_value, src→lifted_color (restore)
+    // Pixel patches: direct erases sources & writes dests; inverse restores both.
     let mut dir_pixels: Vec<(u32, u32, [u8; 4])> = Vec::new();
     let mut inv_pixels: Vec<(u32, u32, [u8; 4])> = Vec::new();
-
     for &(sx, sy, old_src) in &lifted {
-        dir_pixels.push((sx, sy, [0u8; 4])); // erase src
-        inv_pixels.push((sx, sy, old_src)); // restore src
+        dir_pixels.push((sx, sy, [0u8; 4]));
+        inv_pixels.push((sx, sy, old_src));
     }
     for (&(dx2, dy2, new_color), &(_, _, old_dst)) in dest_writes.iter().zip(old_dest_values.iter())
     {
-        dir_pixels.push((dx2, dy2, new_color)); // write dest
-        inv_pixels.push((dx2, dy2, old_dst)); // restore dest
+        dir_pixels.push((dx2, dy2, new_color));
+        inv_pixels.push((dx2, dy2, old_dst));
     }
 
     let dir_pp = PixelPatch {
@@ -142,33 +167,24 @@ pub fn apply_move_selection(
         pixels: inv_pixels,
     };
 
-    // Build meta patches for selection update.
     let old_sel = editor.selection.clone();
     let new_sel = SelectionRegion {
         layer_idx,
-        x1: (x_min as i64 + dx as i64).max(0) as u32,
-        y1: (y_min as i64 + dy as i64).max(0) as u32,
-        x2: (x_max as i64 + dx as i64).max(0) as u32,
-        y2: (y_max as i64 + dy as i64).max(0) as u32,
+        pixels: new_pixels,
     };
     editor.selection = Some(new_sel.clone());
 
-    let inv_mp = MetaPatch::selection(old_sel);
-    let dir_mp = MetaPatch::selection(Some(new_sel));
-
-    let affected = dest_writes.len() as u64 + lifted.len() as u64;
+    let affected = (lifted.len() + dest_writes.len()) as u64;
     Ok((
-        Patch::compound(inv_pp, inv_mp),
-        Patch::compound(dir_pp, dir_mp),
+        Patch::compound(inv_pp, MetaPatch::selection(old_sel)),
+        Patch::compound(dir_pp, MetaPatch::selection(Some(new_sel))),
         affected,
     ))
 }
 
 // ─── Copy ──────────────────────────────────────────────────────────────────
 
-/// Copy selected pixels to the internal clipboard.
-///
-/// Requires an active selection.
+/// Copy selected pixels to the internal clipboard. Requires an active selection.
 pub fn apply_copy(
     doc: &Document,
     editor: &mut EditorState,
@@ -179,26 +195,19 @@ pub fn apply_copy(
         .ok_or_else(|| CoreError::InvalidParams("no active selection to copy".into()))?
         .clone();
 
+    let (x_min, y_min, x_max, y_max) = sel
+        .bounds()
+        .ok_or_else(|| CoreError::InvalidParams("selection is empty".into()))?;
     let layer_idx = sel.layer_idx;
     let frame_idx = doc.active_frame;
-    let (w, h) = (doc.width, doc.height);
-
-    let sel_w = sel.width();
-    let sel_h = sel.height();
-    let x_min = sel.x_min();
-    let y_min = sel.y_min();
+    let sel_w = x_max - x_min + 1;
+    let sel_h = y_max - y_min + 1;
 
     let mut buf = PixelBuffer::new(sel_w, sel_h);
-    for dy in 0..sel_h {
-        for dx in 0..sel_w {
-            let sx = x_min + dx;
-            let sy = y_min + dy;
-            if sx < w && sy < h {
-                let raw = read_pixel_at_linked(doc, layer_idx, frame_idx, sx, sy);
-                if raw != [0u8; 4] {
-                    buf.set(dx, dy, raw);
-                }
-            }
+    for &(x, y) in &sel.pixels {
+        let raw = read_pixel_at_linked(doc, layer_idx, frame_idx, x, y);
+        if raw != [0u8; 4] {
+            buf.set(x - x_min, y - y_min, raw);
         }
     }
 
@@ -211,9 +220,11 @@ pub fn apply_copy(
     });
     editor.clipboard = new_clip.clone();
 
-    let inv = Patch::meta(MetaPatch::clipboard(old_clip));
-    let dir = Patch::meta(MetaPatch::clipboard(new_clip));
-    Ok((inv, dir, 0))
+    Ok((
+        Patch::meta(MetaPatch::clipboard(old_clip)),
+        Patch::meta(MetaPatch::clipboard(new_clip)),
+        0,
+    ))
 }
 
 // ─── Paste ─────────────────────────────────────────────────────────────────
@@ -249,7 +260,6 @@ pub fn apply_paste(
         ),
     };
 
-    // Build writes (clipped to canvas).
     let mut writes: Vec<(u32, u32, [u8; 4])> = Vec::new();
     for cy in 0..clip.height {
         for cx in 0..clip.width {
@@ -263,13 +273,11 @@ pub fn apply_paste(
         }
     }
 
-    // Capture old values.
     let old_pixels: Vec<(u32, u32, [u8; 4])> = writes
         .iter()
         .map(|&(x, y, _)| (x, y, read_pixel_at_linked(doc, layer_idx, frame_idx, x, y)))
         .collect();
 
-    // Write new pixels.
     if !writes.is_empty() {
         let buf = get_cel_buffer_linked(doc, frame_idx, layer_idx)?;
         for &(x, y, raw) in &writes {
@@ -293,9 +301,7 @@ pub fn apply_paste(
 
 // ─── DeleteSelection ───────────────────────────────────────────────────────
 
-/// Erase all pixels within the current selection region.
-///
-/// The selection remains active after this operation.
+/// Erase all pixels within the current selection. The selection stays active.
 pub fn apply_delete_selection(
     doc: &mut Document,
     editor: &EditorState,
@@ -303,32 +309,19 @@ pub fn apply_delete_selection(
     let sel = editor
         .selection
         .as_ref()
-        .ok_or_else(|| CoreError::InvalidParams("no active selection to delete".into()))?
-        .clone();
+        .ok_or_else(|| CoreError::InvalidParams("no active selection to delete".into()))?;
 
+    validate::validate_layer_unlocked(sel.layer_idx, doc)?;
     let layer_idx = sel.layer_idx;
-    validate::validate_layer_unlocked(layer_idx, doc)?;
-
     let frame_idx = doc.active_frame;
-    let (w, h) = (doc.width, doc.height);
-
-    let x_min = sel.x_min();
-    let y_min = sel.y_min();
-    let x_max = sel.x_max();
-    let y_max = sel.y_max();
 
     let mut writes: Vec<(u32, u32, [u8; 4])> = Vec::new();
     let mut old_pixels: Vec<(u32, u32, [u8; 4])> = Vec::new();
-
-    for y in y_min..=y_max {
-        for x in x_min..=x_max {
-            if x < w && y < h {
-                let old = read_pixel_at_linked(doc, layer_idx, frame_idx, x, y);
-                if old != [0u8; 4] {
-                    old_pixels.push((x, y, old));
-                    writes.push((x, y, [0u8; 4]));
-                }
-            }
+    for &(x, y) in &sel.pixels {
+        let old = read_pixel_at_linked(doc, layer_idx, frame_idx, x, y);
+        if old != [0u8; 4] {
+            old_pixels.push((x, y, old));
+            writes.push((x, y, [0u8; 4]));
         }
     }
 
@@ -426,10 +419,7 @@ mod tests {
         )
         .unwrap();
         let sel = editor.selection.as_ref().unwrap();
-        assert_eq!(sel.x_min(), 1);
-        assert_eq!(sel.y_min(), 1);
-        assert_eq!(sel.x_max(), 3);
-        assert_eq!(sel.y_max(), 3);
+        assert_eq!(sel.bounds(), Some((1, 1, 3, 3)));
     }
 
     // TC-SEL-02: SelectRegion undo restores old selection.
@@ -478,8 +468,7 @@ mod tests {
         );
         // Selection moved.
         let sel = editor.selection.as_ref().unwrap();
-        assert_eq!(sel.x_min(), 4);
-        assert_eq!(sel.y_min(), 3);
+        assert_eq!(sel.bounds(), Some((4, 3, 4, 3)));
     }
 
     // TC-SEL-04: MoveSelection undo restores pixels and selection.
@@ -503,7 +492,10 @@ mod tests {
         assert_eq!(doc.cels[0].buffer.get(3, 3), Some([0, 255, 0, 255]));
         assert_eq!(doc.cels[0].buffer.get(4, 3), None);
         // Selection restored to old position.
-        assert_eq!(editor.selection.as_ref().unwrap().x_min(), 3);
+        assert_eq!(
+            editor.selection.as_ref().unwrap().bounds(),
+            Some((3, 3, 3, 3))
+        );
     }
 
     // TC-SEL-05: MoveSelection without selection → error.
@@ -515,6 +507,61 @@ mod tests {
             apply_move_selection(&mut doc, &mut editor, 1, 0),
             Err(CoreError::InvalidParams(_))
         ));
+    }
+
+    // TC-SEL-13: SelectMask sets a freeform selection clipped to canvas.
+    #[test]
+    fn select_mask_sets_freeform_selection() {
+        let doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        apply_select_mask(
+            &doc,
+            &mut editor,
+            None,
+            vec![
+                Coord { x: 1, y: 1 },
+                Coord { x: 2, y: 1 },
+                Coord { x: 1, y: 2 },
+                Coord { x: 99, y: 99 }, // out of bounds → clipped away
+            ],
+        )
+        .unwrap();
+        let sel = editor.selection.as_ref().unwrap();
+        assert!(sel.contains(1, 1) && sel.contains(2, 1) && sel.contains(1, 2));
+        assert!(!sel.contains(99, 99), "out-of-bounds clipped");
+        assert_eq!(sel.pixels.len(), 3);
+    }
+
+    // TC-SEL-14: ClearSelection deselects.
+    #[test]
+    fn clear_selection_deselects() {
+        let doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        apply_select_region(
+            &doc,
+            &mut editor,
+            None,
+            Coord { x: 0, y: 0 },
+            Coord { x: 2, y: 2 },
+        )
+        .unwrap();
+        assert!(editor.selection.is_some());
+        apply_clear_selection(&doc, &mut editor).unwrap();
+        assert!(editor.selection.is_none());
+    }
+
+    // TC-SEL-15: Copy over a freeform mask captures only masked pixels.
+    #[test]
+    fn copy_freeform_mask_only_masked() {
+        let mut doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        paint(&mut doc, 1, 1, 10, 20, 30);
+        paint(&mut doc, 2, 2, 40, 50, 60); // inside bbox but NOT in the mask
+        apply_select_mask(&doc, &mut editor, None, vec![Coord { x: 1, y: 1 }]).unwrap();
+        apply_copy(&doc, &mut editor).unwrap();
+        let clip = editor.clipboard.as_ref().unwrap();
+        assert_eq!((clip.width, clip.height), (1, 1));
+        assert_eq!(clip.buffer.get(0, 0), Some([10, 20, 30, 255]));
     }
 
     // TC-SEL-06: Copy captures selected pixels.

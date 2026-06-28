@@ -165,23 +165,27 @@
     min-width: 60px;
     border: 2px solid transparent;
     border-radius: 3px;
-    background: #2a2a2a;
+    background: var(--panel-bg-2, #2e2e34);
+    color: var(--text, #d2d2d7);
     cursor: pointer;
     padding: 2px 2px 4px;
     gap: 2px;
     user-select: none;
-    transition: border-color 0.1s;
+    transition: border-color 0.1s, background 0.1s;
     flex-shrink: 0;
   }
 
-  .frame-cell:hover { border-color: #555; }
-
-  .frame-cell.active {
-    border-color: #4a90d9;
-    background: #1b3252;
+  .frame-cell:hover {
+    border-color: var(--border-soft, #3b3b44);
+    background: var(--row-hover, #31313a);
   }
 
-  .frame-cell.linked { outline: 1px dashed #e09030; }
+  .frame-cell.active {
+    border-color: var(--accent, #5293d6);
+    background: var(--row-active, #30507c);
+  }
+
+  .frame-cell.linked { outline: 1px dashed var(--warn, #e6a13c); }
 
   .tag-bar {
     position: absolute;
@@ -189,7 +193,7 @@
     left: 0;
     right: 0;
     height: 3px;
-    background: #4a90d9;
+    background: var(--accent, #5293d6);
     border-radius: 2px 2px 0 0;
   }
 
@@ -197,14 +201,15 @@
     width: 48px;
     height: 48px;
     margin-top: 3px;
-    background: #1a1a1a;
+    background: var(--input-bg, #161619);
+    border: 1px solid var(--border-soft, #3b3b44);
     border-radius: 2px;
     display: flex;
     align-items: center;
     justify-content: center;
     position: relative;
     font-size: 10px;
-    color: #555;
+    color: var(--text-faint, #66666e);
     overflow: hidden;
   }
 
@@ -213,10 +218,16 @@
     bottom: 2px;
     right: 2px;
     font-size: 9px;
-    opacity: 0.7;
+    color: var(--warn, #e6a13c);
+    opacity: 0.85;
   }
 
-  .frame-num { color: #666; }
+  .frame-num {
+    font-family: var(--font-mono, monospace);
+    color: var(--text-muted, #8a8a93);
+  }
+
+  .frame-cell.active .frame-num { color: var(--value-fg, #e2e2e6); }
 
   .duration {
     width: 100%;
@@ -228,15 +239,17 @@
 
   .duration-label {
     font-size: 10px;
-    color: #777;
+    font-family: var(--font-mono, monospace);
+    color: var(--text-muted, #8a8a93);
   }
 
   .duration-input {
     width: 56px;
     font-size: 10px;
-    background: #111;
-    color: #ddd;
-    border: 1px solid #4a90d9;
+    font-family: var(--font-mono, monospace);
+    background: var(--input-bg, #161619);
+    color: var(--input-fg, #e6e6ea);
+    border: 1px solid var(--accent, #5293d6);
     border-radius: 2px;
     text-align: center;
     padding: 0 2px;
@@ -259,14 +272,18 @@
   .action-btn {
     font-size: 9px;
     padding: 2px 3px;
-    background: #333;
-    color: #bbb;
-    border: none;
+    background: var(--btn-bg, #36363d);
+    color: var(--text-muted, #8a8a93);
+    border: 1px solid var(--border-soft, #3b3b44);
     border-radius: 2px;
     cursor: pointer;
     line-height: 1;
   }
 
-  .action-btn:hover { background: #555; }
-  .action-btn.danger:hover { background: #5a1515; color: #ff8080; }
+  .action-btn:hover { background: var(--btn-hover, #43434c); color: var(--text, #d2d2d7); }
+  .action-btn.danger:hover {
+    background: var(--danger, #e0575b);
+    border-color: var(--danger, #e0575b);
+    color: #fff;
+  }
 </style>
