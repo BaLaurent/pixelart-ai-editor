@@ -26,6 +26,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke }));
 // ---- imports after mocks ---------------------------------------------------
 import { registerEventListeners } from './events.js';
 import { doc } from '$lib/store/document.svelte.js';
+import { selection } from '$lib/store/selection.svelte.js';
 import { governance } from '$lib/store/governance.svelte.js';
 import {
   EVT_DOC_UPDATED,
@@ -52,6 +53,10 @@ beforeEach(async () => {
   // Reset governance state
   governance.pendingConsent = null;
   governance.auditEntries = [];
+
+  // Reset selection state
+  selection.active = false;
+  selection.mask = [];
 
   // Default invoke stubs
   mockInvoke.mockImplementation(async (cmd: string) => {
@@ -89,6 +94,25 @@ describe('EVT_DOC_UPDATED', () => {
   it('sets doc.revision directly on a dirty-rect payload', async () => {
     await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 99, dirty: { x: 0, y: 0, w: 1, h: 1 } } });
     expect(doc.revision).toBe(99);
+  });
+
+  it('clears selection when a new document is loaded (id changes)', async () => {
+    // doc.info is null → prevId is undefined; backend returns id 'doc1' → mismatch
+    selection.active = true;
+    selection.mask = [{ x: 3, y: 3 }];
+    await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 42 } });
+    expect(selection.active).toBe(false);
+    expect(selection.mask).toHaveLength(0);
+  });
+
+  it('preserves selection when the same document updates without a new id', async () => {
+    // Pre-load doc with id 'doc1' so prevId matches what the backend returns
+    doc.info = { id: 'doc1', name: 'Test', width: 16, height: 16, color_mode: 'rgba', active_frame: 0, active_layer: 0, layer_count: 1, frame_count: 1, revision: 1 };
+    selection.active = true;
+    selection.mask = [{ x: 1, y: 1 }];
+    await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 42 } });
+    expect(selection.active).toBe(true);
+    expect(selection.mask).toHaveLength(1);
   });
 });
 

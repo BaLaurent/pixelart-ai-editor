@@ -14,6 +14,7 @@ import {
 } from '$lib/contract';
 import { doc } from '$lib/store/document.svelte.js';
 import { pixelCache, setCel } from '$lib/store/pixelCache.svelte.js';
+import { selection } from '$lib/store/selection.svelte.js';
 import { governance } from '$lib/store/governance.svelte.js';
 import type { AuditEntry, ConsentRequest } from '$lib/panels/governance/types.js';
 import {
@@ -95,12 +96,17 @@ export async function registerEventListeners(): Promise<Unlisten> {
 
 /** Pull all document metadata from the backend and update the stores. */
 export async function refreshDocument(): Promise<void> {
+  const prevId = doc.info?.id;
   const [info, layers, frames, palette] = await Promise.all([
     getCanvasInfo(),
     getLayers(),
     getFrames(),
     getPalette(),
   ]);
+  if (info.id !== prevId) {
+    selection.active = false;
+    selection.mask = [];
+  }
   doc.info = info;
   doc.layers = layers;
   doc.frames = frames;
