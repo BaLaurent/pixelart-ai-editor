@@ -7,7 +7,7 @@
  *     reaches IPC invoke (end-to-end call path assertion).
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, fireEvent } from '@testing-library/svelte';
 
 // ---- jsdom polyfills -------------------------------------------------------
@@ -39,6 +39,8 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
 // ---- import after mocks ----------------------------------------------------
 import App from './App.svelte';
 import { view } from '$lib/store/view.svelte.js';
+import { selection } from '$lib/store/selection.svelte.js';
+import { setCel } from '$lib/store/pixelCache.svelte.js';
 
 // ---------------------------------------------------------------------------
 // Default invoke stub: return safe empty responses so the app can mount.
@@ -265,5 +267,174 @@ describe('Camera pan gestures', () => {
   it('renders a Pan tool button in the toolbar', () => {
     const { getByRole } = render(App);
     expect(getByRole('button', { name: 'Pan' })).toBeTruthy();
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('Selection move + paste', () => {
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  /** Engine commands of a given `type` submitted via `submit_command`. */
+  function emitted(type: string): Array<Record<string, unknown>> {
+    return mockInvoke.mock.calls
+      .filter((a: unknown[]) => a[0] === 'submit_command')
+      .map((a: unknown[]) => (a[1] as { cmd: Record<string, unknown> }).cmd)
+      .filter((c) => c.type === type);
+  }
+
+  afterEach(() => {
+    // Stores are module singletons — reset the bits these tests mutate so they
+    // don't leak into other suites.
+    selection.active = false;
+    selection.mask = [];
+    selection.hasClipboard = false;
+    selection.clipW = 0;
+    selection.clipH = 0;
+    selection.clipMask = [];
+    view.activeTool = 'pencil';
+  });
+
+  it('renders a Move tool button in the toolbar', () => {
+    const { getByRole } = render(App);
+    expect(getByRole('button', { name: 'Move' })).toBeTruthy();
+  });
+
+  it('arrow keys nudge the active selection one pixel via move_selection', async () => {
+    render(App);
+    await settle();
+    selection.active = true;
+    selection.mask = [{ x: 5, y: 5 }];
+
+    await fireEvent.keyDown(window, { key: 'ArrowRight', bubbles: true });
+
+    expect(emitted('move_selection').at(-1)).toMatchObject({ dx: 1, dy: 0 });
+  });
+
+  it('Ctrl+V with no cursor pastes at the canvas centre, reselects the footprint, and arms the move tool', async () => {
+    render(App);
+    await settle();
+    selection.hasClipboard = true;
+    selection.clipW = 2;
+    selection.clipH = 2;
+    selection.clipMask = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }];
+
+    await fireEvent.keyDown(window, { key: 'v', ctrlKey: true, bubbles: true });
+
+    // Cursor never entered the canvas → backend-centred paste.
+    expect(emitted('paste').at(-1)).toMatchObject({ at: null, layer: 0 });
+    // 16×16 canvas, 2×2 clip → top-left (7,7); the exact footprint is reselected.
+    expect(emitted('select_mask').at(-1)?.pixels).toEqual([
+      { x: 7, y: 7 }, { x: 8, y: 7 }, { x: 7, y: 8 }, { x: 8, y: 8 },
+    ]);
+    expect(view.activeTool).toBe('move');
+  });
+
+  it('Ctrl+V centres the paste on the cursor when it fits', async () => {
+    const { getByTestId } = render(App);
+    await settle();
+    view.zoom = 1;
+    view.panX = 0;
+    view.panY = 0;
+    selection.hasClipboard = true;
+    selection.clipW = 2;
+    selection.clipH = 2;
+    selection.clipMask = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }];
+    const canvas = getByTestId('draw-canvas') as HTMLCanvasElement;
+
+    await fireEvent.pointerMove(canvas, { clientX: 4, clientY: 4, buttons: 0, pointerId: 1 });
+    await fireEvent.keyDown(window, { key: 'v', ctrlKey: true, bubbles: true });
+
+    // cursor (4,4), 2×2 clip → top-left (3,3) — centred on the cursor pixel.
+    expect(emitted('paste').at(-1)).toMatchObject({ at: { x: 3, y: 3 }, layer: 0 });
+    expect(emitted('select_mask').at(-1)?.pixels).toEqual([
+      { x: 3, y: 3 }, { x: 4, y: 3 }, { x: 3, y: 4 }, { x: 4, y: 4 },
+    ]);
+  });
+
+  it('Ctrl+V falls back to the canvas centre when the cursor placement would overflow', async () => {
+    const { getByTestId } = render(App);
+    await settle();
+    view.zoom = 1;
+    view.panX = 0;
+    view.panY = 0;
+    selection.hasClipboard = true;
+    selection.clipW = 4;
+    selection.clipH = 4;
+    selection.clipMask = [{ x: 0, y: 0 }];
+    const canvas = getByTestId('draw-canvas') as HTMLCanvasElement;
+
+    // Near the right edge → a centred 4-wide clip would exceed the border.
+    await fireEvent.pointerMove(canvas, { clientX: 15, clientY: 8, buttons: 0, pointerId: 1 });
+    await fireEvent.keyDown(window, { key: 'v', ctrlKey: true, bubbles: true });
+
+    expect(emitted('paste').at(-1)).toMatchObject({ at: null });
+  });
+
+  it('Enter confirms (clears) the active selection', async () => {
+    render(App);
+    await settle();
+    selection.active = true;
+    selection.mask = [{ x: 1, y: 1 }];
+
+    await fireEvent.keyDown(window, { key: 'Enter', bubbles: true });
+
+    expect(emitted('clear_selection').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('a move-tool drag inside the selection commits one net move_selection', async () => {
+    const { getByTestId } = render(App);
+    await settle();
+    // Pin the view so client px map 1:1 to canvas px (jsdom rect is all-zeros).
+    view.zoom = 1;
+    view.panX = 0;
+    view.panY = 0;
+    view.activeTool = 'move';
+    selection.active = true;
+    selection.mask = [{ x: 5, y: 5 }, { x: 6, y: 5 }];
+    setCel('L1', 0, new Uint8Array(16 * 16 * 4));
+    const canvas = getByTestId('draw-canvas') as HTMLCanvasElement;
+
+    await fireEvent.pointerDown(canvas, { clientX: 5, clientY: 5, buttons: 1, pointerId: 1 });
+    await fireEvent.pointerMove(canvas, { clientX: 8, clientY: 5, buttons: 1, pointerId: 1 });
+    await fireEvent.pointerUp(canvas,   { clientX: 8, clientY: 5, buttons: 0, pointerId: 1 });
+
+    const moves = emitted('move_selection');
+    expect(moves).toHaveLength(1);
+    expect(moves[0]).toMatchObject({ dx: 3, dy: 0 });
+  });
+
+  it('a move-tool click without dragging emits no move_selection', async () => {
+    const { getByTestId } = render(App);
+    await settle();
+    view.zoom = 1;
+    view.panX = 0;
+    view.panY = 0;
+    view.activeTool = 'move';
+    selection.active = true;
+    selection.mask = [{ x: 5, y: 5 }];
+    setCel('L1', 0, new Uint8Array(16 * 16 * 4));
+    const canvas = getByTestId('draw-canvas') as HTMLCanvasElement;
+
+    await fireEvent.pointerDown(canvas, { clientX: 5, clientY: 5, buttons: 1, pointerId: 1 });
+    await fireEvent.pointerUp(canvas,   { clientX: 5, clientY: 5, buttons: 0, pointerId: 1 });
+
+    expect(emitted('move_selection')).toHaveLength(0);
+  });
+
+  it('clicking outside the selection with the move tool confirms (clears) it', async () => {
+    const { getByTestId } = render(App);
+    await settle();
+    view.zoom = 1;
+    view.panX = 0;
+    view.panY = 0;
+    view.activeTool = 'move';
+    selection.active = true;
+    selection.mask = [{ x: 5, y: 5 }];
+    const canvas = getByTestId('draw-canvas') as HTMLCanvasElement;
+
+    await fireEvent.pointerDown(canvas, { clientX: 12, clientY: 12, buttons: 1, pointerId: 1 });
+
+    expect(emitted('clear_selection').length).toBeGreaterThanOrEqual(1);
+    expect(emitted('move_selection')).toHaveLength(0);
   });
 });

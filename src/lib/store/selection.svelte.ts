@@ -16,4 +16,14 @@ export const selection = $state({
   mask: [] as Coord[],
   /** True once something has been copied (enables paste). */
   hasClipboard: false,
+  /** Width of the copied region's bounding box, in canvas pixels. */
+  clipW: 0,
+  /** Height of the copied region's bounding box, in canvas pixels. */
+  clipH: 0,
+  /**
+   * Non-transparent copied pixels, relative to the copied region's top-left
+   * `(0,0)`. Used to reselect the exact pasted footprint after a paste so it can
+   * be moved before confirmation.
+   */
+  clipMask: [] as Coord[],
 });

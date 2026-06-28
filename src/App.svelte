@@ -34,7 +34,7 @@
 
   // --- Renderer ---------------------------------------------------------------
   import { Renderer, DEFAULT_ONION_PARAMS, fitView, renderOverlay } from '$lib/render/index.js';
-  import type { OnionParams, CelUpload, LiveStroke } from '$lib/render/index.js';
+  import type { OnionParams, CelUpload, LiveStroke, ColoredCell } from '$lib/render/index.js';
 
   // --- Tools -----------------------------------------------------------------
   import { PencilTool   } from '$lib/tools/pencil.js';
@@ -48,12 +48,13 @@
   import { SelectTool   } from '$lib/tools/select.js';
   import type { SelectGesture } from '$lib/tools/select.js';
   import { PanTool      } from '$lib/tools/pan.js';
+  import { MoveTool     } from '$lib/tools/move.js';
   import type { ToolHandler, ToolCtx, ViewState as ToolViewState, SelectionPreview } from '$lib/tools/types.js';
   import type { ToolName } from '$lib/tools/registry.js';
   import { TOOLS } from '$lib/tools/registry.js';
 
   // --- Cursor overlay deps ---------------------------------------------------
-  import { mapPointerToCoord } from '$lib/tools/viewMapping.js';
+  import { mapPointerToCoord, mapPointerToCanvas } from '$lib/tools/viewMapping.js';
   import { getBrushPixels } from '$lib/tools/brushShape.js';
   import { rasterizeShapePreview } from '$lib/tools/rasterizeShape.js';
   import { rectMask, lassoMask, wandMask } from '$lib/tools/selectionMask.js';
@@ -81,6 +82,7 @@
     select_rect:  new SelectTool('rect'),
     select_lasso: new SelectTool('lasso'),
     select_wand:  new SelectTool('magic_wand'),
+    move:         new MoveTool(),
     pan:          new PanTool(),
   };
 
@@ -118,6 +120,26 @@
   let pendingCommit = false;
   /** Active middle-button / pan-tool drag (client + view origin), or null. */
   let panState = $state<{ clientX: number; clientY: number; panX: number; panY: number } | null>(null);
+  /**
+   * Active selection-move gesture, or null. Held from pointer-down through the
+   * deferred post-commit repaint so the lifted-content ghost stays on screen
+   * until the backend's move lands. `source` = the selected pixels at drag
+   * start; `ghost` = their non-transparent colours; `dx/dy` = the current pixel
+   * offset; `dragging` = pointer still down; `committing` = release submitted,
+   * awaiting the cel reload. `cel` identifies the active-layer cel whose source
+   * pixels were cleared on the renderer for the live lift preview.
+   */
+  let moveGesture = $state<{
+    startX: number;
+    startY: number;
+    dx: number;
+    dy: number;
+    dragging: boolean;
+    committing: boolean;
+    source: Coord[];
+    ghost: ColoredCell[];
+    cel: { layerId: string; frameIndex: number } | null;
+  } | null>(null);
 
   /** Governance side-panel visibility toggle. */
   let showGovernance = $state(false);
@@ -303,6 +325,11 @@
       pendingCommit = false;
       liveStroke = null;
     }
+    // A move's repaint landed — the real moved pixels are now on the main
+    // canvas, so drop the floating ghost + cleared-source preview.
+    if (moveGesture?.committing) {
+      moveGesture = null;
+    }
   });
 
   // Repaint the cursor / live-stroke overlay whenever the view, brush, pointer,
@@ -374,6 +401,12 @@
       panState = { clientX: e.clientX, clientY: e.clientY, panX: view.panX, panY: view.panY };
       return;
     }
+    // Move tool: drag the active selection (handled by the shell, like pan).
+    if (view.activeTool === 'move') {
+      e.preventDefault();
+      handleMoveDown(e);
+      return;
+    }
     const cmds = toolHandlers[view.activeTool].onPointerDown({ clientX: e.clientX, clientY: e.clientY, buttons: e.buttons }, toolCtx());
     updateLiveStroke();
     updateSelectionPreview();
@@ -390,6 +423,11 @@
       view.panY = panState.panY + (e.clientY - panState.clientY);
       return;
     }
+    // An active selection-move drag overrides all tool handling.
+    if (moveGesture?.dragging) {
+      updateMoveDrag(e);
+      return;
+    }
     const handler = toolHandlers[view.activeTool];
     // With no button held, only a multi-click gesture already in progress (e.g.
     // the curve tool placing its next point) needs live move updates; an idle
@@ -404,6 +442,7 @@
 
   function onPointerUp(e: PointerEvent): void {
     if (panState) { panState = null; return; }
+    if (moveGesture?.dragging) { commitMoveDrag(); return; }
     const cmds = toolHandlers[view.activeTool].onPointerUp({ clientX: e.clientX, clientY: e.clientY, buttons: e.buttons }, toolCtx());
     updateSelectionPreview();
     handleSelectionResult();
@@ -541,11 +580,17 @@
       }
     }
 
-    // Selection feedback: live drag preview wins, else the committed mask outline.
+    // Selection feedback: a move drag floats the lifted content + outline at the
+    // current offset; otherwise the live select preview wins, then the committed mask.
     let marquee: { from: Coord; to: Coord } | null = null;
     let lassoPath: Coord[] | null = null;
     let selectionMask: Coord[] | null = null;
-    if (selPreview?.path) {
+    let coloredCells: ColoredCell[] | null = null;
+    if (moveGesture) {
+      const { dx, dy } = moveGesture;
+      selectionMask = moveGesture.source.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+      coloredCells = moveGesture.ghost.map((c) => ({ x: c.x + dx, y: c.y + dy, css: c.css }));
+    } else if (selPreview?.path) {
       lassoPath = selPreview.path;
     } else if (selPreview?.rect) {
       marquee = selPreview.rect;
@@ -566,6 +611,7 @@
       marquee,
       lassoPath,
       selectionMask,
+      coloredCells,
     });
   }
 
@@ -578,6 +624,11 @@
   function onKeyDown(e: KeyboardEvent): void {
     if (e.key === 'Escape') {
       panState = null;
+      // Cancel an in-progress move drag (restore source, keep the selection).
+      if (moveGesture?.dragging) {
+        cancelMoveDrag();
+        return;
+      }
       toolHandlers[view.activeTool].cancel();
       updateLiveStroke();
       updateSelectionPreview();
@@ -591,20 +642,26 @@
     } else if (e.ctrlKey && (e.key === 'c' || e.key === 'C')) {
       if (selection.active) {
         e.preventDefault();
-        selection.hasClipboard = true;
+        recordClipboard();
         submitCommand({ type: 'copy' }).catch(console.error);
       }
     } else if (e.ctrlKey && (e.key === 'x' || e.key === 'X')) {
       if (selection.active) {
         e.preventDefault();
-        selection.hasClipboard = true;
+        recordClipboard();
         submitCommand({ type: 'copy' }).catch(console.error);
         submitCommand({ type: 'delete_selection' }).catch(console.error);
       }
     } else if (e.ctrlKey && (e.key === 'v' || e.key === 'V')) {
       if (selection.hasClipboard) {
         e.preventDefault();
-        submitCommand({ type: 'paste', at: pasteTarget(), layer: doc.info?.active_layer ?? null }).catch(console.error);
+        pasteAtCursor();
+      }
+    } else if (e.key === 'Enter') {
+      // Confirm / merge a floating (pasted or moved) selection into the layer.
+      if (selection.active) {
+        e.preventDefault();
+        deselect();
       }
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
       if (selection.active) {
@@ -617,10 +674,84 @@
     }
   }
 
-  /** Canvas coord under the cursor for paste, or null (backend centres it). */
-  function pasteTarget(): Coord | null {
-    if (!lastPointer) return null;
-    return mapPointerToCoord(lastPointer.clientX, lastPointer.clientY, toolView());
+  /**
+   * Snapshot the copied region's bounding box + non-transparent footprint so a
+   * later paste can centre it on the cursor and reselect its exact shape. Only
+   * non-transparent pixels are stored, matching the pixels the backend copy
+   * actually places on paste.
+   */
+  function recordClipboard(): void {
+    selection.hasClipboard = true;
+    const mask = selection.mask;
+    if (mask.length === 0) {
+      selection.clipW = 0;
+      selection.clipH = 0;
+      selection.clipMask = [];
+      return;
+    }
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const p of mask) {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+    selection.clipW = maxX - minX + 1;
+    selection.clipH = maxY - minY + 1;
+    const rel: Coord[] = [];
+    for (const p of mask) {
+      if (colorAt(p.x, p.y) !== 0) rel.push({ x: p.x - minX, y: p.y - minY });
+    }
+    selection.clipMask = rel;
+  }
+
+  /**
+   * Top-left for a paste that centres the clipboard on the cursor, or null to
+   * fall back to the canvas centre — when the cursor is off-canvas or the
+   * centred content would overflow an edge.
+   */
+  function computePasteTopLeft(): Coord | null {
+    const w = doc.info?.width ?? 0;
+    const h = doc.info?.height ?? 0;
+    const cw = selection.clipW;
+    const ch = selection.clipH;
+    if (w === 0 || h === 0 || cw === 0 || ch === 0) return null;
+    const m = lastPointer ? mapPointerToCoord(lastPointer.clientX, lastPointer.clientY, toolView()) : null;
+    if (!m) return null;
+    const tlx = m.x - Math.floor(cw / 2);
+    const tly = m.y - Math.floor(ch / 2);
+    if (tlx < 0 || tly < 0 || tlx + cw > w || tly + ch > h) return null;
+    return { x: tlx, y: tly };
+  }
+
+  /**
+   * Paste the clipboard immediately at the cursor (centred), or the canvas
+   * centre when off-canvas/overflowing, then make the pasted content the active
+   * selection and switch to the move tool so it can be repositioned before being
+   * confirmed (Enter / click outside).
+   */
+  function pasteAtCursor(): void {
+    const w = doc.info?.width ?? 0;
+    const h = doc.info?.height ?? 0;
+    const layer = doc.info?.active_layer ?? null;
+    const at = computePasteTopLeft();
+    submitCommand({ type: 'paste', at, layer }).catch(console.error);
+
+    const cw = selection.clipW;
+    const ch = selection.clipH;
+    // Mirror the backend's at:null centring so the reselect matches the paste.
+    const tl = at ?? {
+      x: Math.floor(Math.max(0, w - cw) / 2),
+      y: Math.floor(Math.max(0, h - ch) / 2),
+    };
+    const footprint = selection.clipMask
+      .map((r) => ({ x: tl.x + r.x, y: tl.y + r.y }))
+      .filter((p) => p.x >= 0 && p.y >= 0 && p.x < w && p.y < h);
+    if (footprint.length === 0) return;
+    selection.mask = footprint;
+    selection.active = true;
+    submitCommand({ type: 'select_mask', layer, pixels: footprint }).catch(console.error);
+    view.activeTool = 'move';
   }
 
   /** Move the selection (content + mask) one pixel via the backend, then mirror it. */
@@ -633,6 +764,106 @@
     selection.mask = selection.mask
       .map((p) => ({ x: p.x + dx, y: p.y + dy }))
       .filter((p) => p.x >= 0 && p.y >= 0 && p.x < w && p.y < h);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Selection move (drag) — handled by the shell, like pan.
+  // ---------------------------------------------------------------------------
+
+  /** The active-layer cel (id, frame, RGBA buffer) for the move-tool lift. */
+  function activeCel(): { layerId: string; frameIndex: number; buf: Uint8Array } | null {
+    const info = doc.info;
+    if (!info) return null;
+    const layer = doc.layers.find((l) => l.z_order === info.active_layer);
+    if (!layer) return null;
+    const buf = pixelCache.cels.get(celKey(layer.id, info.active_frame));
+    if (!buf) return null;
+    return { layerId: layer.id, frameIndex: info.active_frame, buf };
+  }
+
+  /**
+   * Move-tool pointer-down: start a drag when the press lands inside the active
+   * selection, otherwise confirm/merge the floating selection (click outside).
+   * Starting a drag lifts the content — the source pixels are cleared on the
+   * renderer for a live emptied-source preview and their colours captured for
+   * the floating ghost. The actual pixels move on release (one undo step).
+   */
+  function handleMoveDown(e: PointerEvent): void {
+    const w = doc.info?.width ?? 0;
+    const at = mapPointerToCanvas(e.clientX, e.clientY, toolView());
+    const inside = selection.active && (maskSet?.has(`${at.x},${at.y}`) ?? false);
+    if (!inside) {
+      deselect();
+      return;
+    }
+    const cel = activeCel();
+    if (!cel) return;
+    const source = selection.mask.map((p) => ({ x: p.x, y: p.y }));
+    const ghost: ColoredCell[] = [];
+    const temp = new Uint8Array(cel.buf);
+    for (const p of source) {
+      const idx = (p.y * w + p.x) * 4;
+      const r = temp[idx], g = temp[idx + 1], b = temp[idx + 2], a = temp[idx + 3];
+      if (r !== 0 || g !== 0 || b !== 0 || a !== 0) {
+        ghost.push({ x: p.x, y: p.y, css: `rgba(${r}, ${g}, ${b}, ${a / 255})` });
+      }
+      temp[idx] = 0; temp[idx + 1] = 0; temp[idx + 2] = 0; temp[idx + 3] = 0;
+    }
+    moveGesture = {
+      startX: at.x, startY: at.y, dx: 0, dy: 0,
+      dragging: true, committing: false,
+      source, ghost,
+      cel: { layerId: cel.layerId, frameIndex: cel.frameIndex },
+    };
+    renderer?.uploadCels([{ layerId: cel.layerId, frameIndex: cel.frameIndex, data: temp }]);
+    renderer?.render();
+  }
+
+  /** Update the live drag offset (pixel-precise via the zoom-aware mapping). */
+  function updateMoveDrag(e: PointerEvent): void {
+    if (!moveGesture) return;
+    const at = mapPointerToCanvas(e.clientX, e.clientY, toolView());
+    moveGesture = { ...moveGesture, dx: at.x - moveGesture.startX, dy: at.y - moveGesture.startY };
+  }
+
+  /** Commit the drag: one move_selection for the net offset, mirror the mask. */
+  function commitMoveDrag(): void {
+    const g = moveGesture;
+    if (!g) return;
+    if (g.dx === 0 && g.dy === 0) {
+      restoreMoveSource();
+      moveGesture = null;
+      return;
+    }
+    const { dx, dy } = g;
+    const w = doc.info?.width ?? 0;
+    const h = doc.info?.height ?? 0;
+    submitCommand({ type: 'move_selection', dx, dy }).catch((err) => {
+      console.error(err);
+      restoreMoveSource();
+      moveGesture = null;
+    });
+    selection.mask = g.source
+      .map((p) => ({ x: p.x + dx, y: p.y + dy }))
+      .filter((p) => p.x >= 0 && p.y >= 0 && p.x < w && p.y < h);
+    // Hold the ghost + emptied source until the backend repaint lands.
+    moveGesture = { ...g, dragging: false, committing: true };
+  }
+
+  /** Abort the drag, restoring the lifted source pixels on the renderer. */
+  function cancelMoveDrag(): void {
+    restoreMoveSource();
+    moveGesture = null;
+  }
+
+  /** Re-upload the active cel's true pixels, undoing the live source-clear. */
+  function restoreMoveSource(): void {
+    const cel = moveGesture?.cel;
+    if (!cel) return;
+    const buf = pixelCache.cels.get(celKey(cel.layerId, cel.frameIndex));
+    if (!buf) return;
+    renderer?.uploadCels([{ layerId: cel.layerId, frameIndex: cel.frameIndex, data: buf }]);
+    renderer?.render();
   }
 
   // ---------------------------------------------------------------------------
@@ -925,7 +1156,8 @@
       class="draw-canvas"
       class:cursor-hidden={(view.activeTool === 'pencil' || view.activeTool === 'eraser') && !panState}
       class:cursor-grab={view.activeTool === 'pan' && !panState}
-      class:cursor-grabbing={panState !== null}
+      class:cursor-grabbing={panState !== null || (moveGesture?.dragging ?? false)}
+      class:cursor-move={view.activeTool === 'move' && !panState && !moveGesture?.dragging}
       data-testid="draw-canvas"
       onpointerdown={onPointerDown}
       onpointermove={onPointerMove}
@@ -1095,6 +1327,10 @@
 
   .draw-canvas.cursor-grabbing {
     cursor: grabbing;
+  }
+
+  .draw-canvas.cursor-move {
+    cursor: move;
   }
 
   .overlay-canvas {

@@ -62,6 +62,14 @@ export interface LiveStroke {
   erase: boolean;
 }
 
+/** A single document pixel filled with an explicit colour (move-tool ghost). */
+export interface ColoredCell {
+  x: number;
+  y: number;
+  /** Resolved CSS fill (`rgba(...)`). */
+  css: string;
+}
+
 export interface OverlayInput {
   /** Backing-store dimensions of the overlay canvas (device px). */
   width: number;
@@ -84,6 +92,12 @@ export interface OverlayInput {
   lassoPath: Coord[] | null;
   /** Committed selection mask (canvas pixels) outlined as marching ants, or null. */
   selectionMask: Coord[] | null;
+  /**
+   * Full-colour cells painted at arbitrary document pixels — used by the move
+   * tool to show the lifted selection content floating at its drag offset while
+   * the source is cleared on the main canvas. Null when idle.
+   */
+  coloredCells: ColoredCell[] | null;
 }
 
 const STROKE_ERASE_FILL = 'rgba(255, 255, 255, 0.35)';
@@ -114,6 +128,15 @@ export function renderOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput
     const span = Math.ceil(cell);
     for (const p of input.stroke.pixels) {
       ctx.fillRect(Math.round(devX(p.x)), Math.round(devY(p.y)), span, span);
+    }
+  }
+
+  // 1b. Move-tool ghost — the lifted selection content floating at its offset.
+  if (input.coloredCells && input.coloredCells.length > 0) {
+    const span = Math.ceil(cell);
+    for (const c of input.coloredCells) {
+      ctx.fillStyle = c.css;
+      ctx.fillRect(Math.round(devX(c.x)), Math.round(devY(c.y)), span, span);
     }
   }
 

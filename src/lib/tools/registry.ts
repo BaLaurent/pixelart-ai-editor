@@ -10,6 +10,7 @@ export const TOOL_NAMES = [
   'select_rect',
   'select_lasso',
   'select_wand',
+  'move',
   'pan',
 ] as const;
 
@@ -36,6 +37,7 @@ export const TOOLS: ToolMeta[] = [
   { name: 'select_rect',  label: 'Rect Select', icon: 'tool-select-rect',  group: 'select', shortcut: 'M' },
   { name: 'select_lasso', label: 'Lasso',       icon: 'tool-select-lasso', group: 'select', shortcut: 'Q' },
   { name: 'select_wand',  label: 'Magic Wand',  icon: 'tool-select-wand',  group: 'select', shortcut: 'W' },
+  { name: 'move',         label: 'Move',        icon: 'tool-move',         group: 'select', shortcut: 'V' },
   { name: 'pan',          label: 'Pan',         icon: 'tool-pan',          group: 'view',   shortcut: 'H' },
 ];
 
