@@ -11,6 +11,7 @@ export const TOOL_NAMES = [
   'select_lasso',
   'select_wand',
   'move',
+  'transform',
   'pan',
 ] as const;
 
@@ -38,6 +39,7 @@ export const TOOLS: ToolMeta[] = [
   { name: 'select_lasso', label: 'Lasso',       icon: 'tool-select-lasso', group: 'select', shortcut: 'Q' },
   { name: 'select_wand',  label: 'Magic Wand',  icon: 'tool-select-wand',  group: 'select', shortcut: 'W' },
   { name: 'move',         label: 'Move',        icon: 'tool-move',         group: 'select', shortcut: 'V' },
+  { name: 'transform',    label: 'Transform',   icon: 'tool-transform',    group: 'select', shortcut: 'T' },
   { name: 'pan',          label: 'Pan',         icon: 'tool-pan',          group: 'view',   shortcut: 'H' },
 ];
 

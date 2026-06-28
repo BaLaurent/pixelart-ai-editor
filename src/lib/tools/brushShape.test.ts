@@ -34,10 +34,56 @@ describe('getBrushPixels dithering invert', () => {
     }
   });
 
-  it('checkerboard inverse hits the opposite parity', () => {
+  it('checkerboard inverse hits the opposite parity at spacing 1', () => {
     const center = { x: 16, y: 16 };
-    const inverted = getBrushPixels(center, brush({ pattern: 'checkerboard', invert: true }), W, H);
+    const inverted = getBrushPixels(center, brush({ pattern: 'checkerboard', invert: true, patternSpacing: 1 }), W, H);
     expect(inverted.length).toBeGreaterThan(0);
     for (const { x, y } of inverted) expect((x + y) % 2).toBe(1);
+  });
+});
+
+describe('getBrushPixels pattern spacing/thickness', () => {
+  const center = { x: 16, y: 16 };
+
+  it('default spacing/thickness reproduce the legacy line periods', () => {
+    for (const { y } of getBrushPixels(center, brush({ pattern: 'horizontal' }), W, H)) {
+      expect(y % 2).toBe(0);
+    }
+    for (const { x } of getBrushPixels(center, brush({ pattern: 'vertical' }), W, H)) {
+      expect(x % 2).toBe(0);
+    }
+  });
+
+  it('spacing sets the line period', () => {
+    const pixels = getBrushPixels(center, brush({ pattern: 'horizontal', patternSpacing: 4, patternThickness: 1 }), W, H);
+    expect(pixels.length).toBeGreaterThan(0);
+    for (const { y } of pixels) expect(((y % 4) + 4) % 4).toBe(0);
+  });
+
+  it('thickness widens each band', () => {
+    const pixels = getBrushPixels(center, brush({ pattern: 'horizontal', patternSpacing: 4, patternThickness: 2 }), W, H);
+    expect(pixels.length).toBeGreaterThan(0);
+    for (const { y } of pixels) expect(((y % 4) + 4) % 4).toBeLessThan(2);
+  });
+
+  it('larger spacing paints fewer pixels for line patterns', () => {
+    const dense = getBrushPixels(center, brush({ pattern: 'horizontal', patternSpacing: 2, patternThickness: 1 }), W, H);
+    const sparse = getBrushPixels(center, brush({ pattern: 'horizontal', patternSpacing: 6, patternThickness: 1 }), W, H);
+    expect(sparse.length).toBeLessThan(dense.length);
+  });
+
+  it('thickness >= spacing fills the whole footprint (clamped)', () => {
+    const full = getBrushPixels(center, brush({ dithering: false, pattern: 'horizontal' }), W, H);
+    const solid = getBrushPixels(center, brush({ pattern: 'horizontal', patternSpacing: 3, patternThickness: 99 }), W, H);
+    expect(solid.length).toBe(full.length);
+  });
+
+  it('dots require both axes to fall on the band', () => {
+    const pixels = getBrushPixels(center, brush({ pattern: 'dots', patternSpacing: 3, patternThickness: 1 }), W, H);
+    expect(pixels.length).toBeGreaterThan(0);
+    for (const { x, y } of pixels) {
+      expect(x % 3).toBe(0);
+      expect(y % 3).toBe(0);
+    }
   });
 });

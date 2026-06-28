@@ -4,6 +4,7 @@
   // --- Panels ----------------------------------------------------------------
   import Toolbar       from '$lib/panels/tools/Toolbar.svelte';
   import BrushSettings from '$lib/panels/tools/BrushSettings.svelte';
+  import TransformPanel from '$lib/panels/tools/TransformPanel.svelte';
   import LayersPanel   from '$lib/panels/layers/LayersPanel.svelte';
   import Timeline      from '$lib/panels/timeline/Timeline.svelte';
   import PalettePanel  from '$lib/panels/palette/PalettePanel.svelte';
@@ -49,6 +50,7 @@
   import type { SelectGesture } from '$lib/tools/select.js';
   import { PanTool      } from '$lib/tools/pan.js';
   import { MoveTool     } from '$lib/tools/move.js';
+  import { TransformTool } from '$lib/tools/transformTool.js';
   import type { ToolHandler, ToolCtx, ViewState as ToolViewState, SelectionPreview, BrushPattern } from '$lib/tools/types.js';
   import type { ToolName } from '$lib/tools/registry.js';
   import { TOOLS } from '$lib/tools/registry.js';
@@ -61,10 +63,12 @@
   import { getBrushPixels } from '$lib/tools/brushShape.js';
   import { rasterizeShapePreview } from '$lib/tools/rasterizeShape.js';
   import { rectMask, lassoMask, wandMask, unionMasks, subtractMasks } from '$lib/tools/selectionMask.js';
+  import { selectionBounds, selectionHandles, hitTestHandle, resizeFromHandle, resampleCells, transformMask, scaleMask, snapToIntegerFactor, transformSelectionCmd, scaleSelectionCmd } from '$lib/tools/deform.js';
+  import type { Bounds, HandleId } from '$lib/tools/deform.js';
   import { parseColor, parseIndexedColor, indexToHexColor } from '$lib/color/convert.js';
 
   // --- Contract / types ------------------------------------------------------
-  import type { Command, Coord, ColorMode } from '$lib/contract';
+  import type { Command, Coord, ColorMode, TransformOp } from '$lib/contract';
   import type { OnionSettings, PlaybackIntent } from '$lib/panels/timeline/types.js';
   import type { FileIntent } from '$lib/panels/palette/types.js';
   import type { GovernanceSettings } from '$lib/panels/governance/types.js';
@@ -86,6 +90,7 @@
     select_lasso: new SelectTool('lasso'),
     select_wand:  new SelectTool('magic_wand'),
     move:         new MoveTool(),
+    transform:    new TransformTool(),
     pan:          new PanTool(),
   };
 
@@ -99,6 +104,7 @@
   /** Switch the active tool, cancelling any in-progress gesture/preview first. */
   function selectTool(name: ToolName): void {
     if (name === view.activeTool) return;
+    if (scaleSession) commitScaleSession();
     toolHandlers[view.activeTool].cancel();
     view.activeTool = name;
     updateLiveStroke();
@@ -115,6 +121,8 @@
     } else if (id.startsWith('pattern.')) {
       const name = id.slice(8);
       view.brush = { ...view.brush, pattern: name === 'solid' ? null : (name as BrushPattern) };
+    } else if (id.startsWith('transform.')) {
+      applyTransformOp(id.slice(10) as TransformOp);
     }
   }
 
@@ -175,6 +183,46 @@
     ghost: ColoredCell[];
     cel: { layerId: string; frameIndex: number } | null;
   } | null>(null);
+
+  /**
+   * Active transform-tool scale SESSION (floating), or null. Non-destructive: the
+   * original content is lifted ONCE into `origCells` / `origBounds`; every drag or
+   * panel resize re-resamples from that pristine source into the current
+   * `origin`/`w`/`h` rectangle and only previews on the renderer — nothing is
+   * written to the document until the session is confirmed. So scaling down then
+   * back up returns to the original image. `dragging` = a handle is being dragged;
+   * `handle` = which one; `committing` = the single bake was submitted, awaiting
+   * the cel repaint.
+   */
+  let scaleSession = $state<{
+    cel: { layerId: string; frameIndex: number } | null;
+    origMask: Coord[];
+    origBounds: Bounds;
+    origCells: ColoredCell[];
+    origin: Coord;
+    w: number;
+    h: number;
+    dragging: boolean;
+    handle: HandleId | null;
+    committing: boolean;
+  } | null>(null);
+
+  /** Bounding box of the active selection (for the transform panel + handles). */
+  const selBounds = $derived(
+    selection.active && selection.mask.length > 0 ? selectionBounds(selection.mask) : null,
+  );
+
+  /** Current transform size: the floating session rect when active, else the selection bbox. */
+  const transformSize = $derived(
+    scaleSession
+      ? { w: scaleSession.w, h: scaleSession.h }
+      : selBounds
+        ? { w: selBounds.w, h: selBounds.h }
+        : { w: 0, h: 0 },
+  );
+
+  /** Pixel-art mode: snap interactive + panel scaling to integer factors. */
+  let integerSnap = $state(true);
 
   /** Governance side-panel visibility toggle. */
   let showGovernance = $state(false);
@@ -368,6 +416,10 @@
     if (moveGesture?.committing) {
       moveGesture = null;
     }
+    // A scale's repaint landed — drop the floating resampled ghost.
+    if (scaleSession?.committing) {
+      scaleSession = null;
+    }
   });
 
   // Repaint the cursor / live-stroke overlay whenever the view, brush, pointer,
@@ -445,6 +497,12 @@
       handleMoveDown(e);
       return;
     }
+    // Transform tool: drag a bbox handle to scale the selection (shell-handled).
+    if (view.activeTool === 'transform') {
+      e.preventDefault();
+      handleTransformDown(e);
+      return;
+    }
     const cmds = toolHandlers[view.activeTool].onPointerDown({ clientX: e.clientX, clientY: e.clientY, buttons: e.buttons, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey }, toolCtx());
     updateLiveStroke();
     updateSelectionPreview();
@@ -466,6 +524,11 @@
       updateMoveDrag(e);
       return;
     }
+    // An active scale-handle drag overrides all tool handling.
+    if (scaleSession?.dragging) {
+      updateScaleDrag(e);
+      return;
+    }
     const handler = toolHandlers[view.activeTool];
     // With no button held, only a multi-click gesture already in progress (e.g.
     // the curve tool placing its next point) needs live move updates; an idle
@@ -481,6 +544,7 @@
   function onPointerUp(e: PointerEvent): void {
     if (panState) { panState = null; return; }
     if (moveGesture?.dragging) { commitMoveDrag(); return; }
+    if (scaleSession?.dragging) { endScaleDrag(); return; }
     const cmds = toolHandlers[view.activeTool].onPointerUp({ clientX: e.clientX, clientY: e.clientY, buttons: e.buttons }, toolCtx());
     updateSelectionPreview();
     handleSelectionResult();
@@ -629,16 +693,29 @@
     let lassoPath: Coord[] | null = null;
     let selectionMask: Coord[] | null = null;
     let coloredCells: ColoredCell[] | null = null;
+    let transformHandles: Coord[] | null = null;
+    const cw = doc.info?.width ?? 0;
+    const ch = doc.info?.height ?? 0;
     if (moveGesture) {
       const { dx, dy } = moveGesture;
       selectionMask = moveGesture.source.map((p) => ({ x: p.x + dx, y: p.y + dy }));
       coloredCells = moveGesture.ghost.map((c) => ({ x: c.x + dx, y: c.y + dy, css: c.css }));
+    } else if (scaleSession) {
+      const s = scaleSession;
+      coloredCells = resampleCells(s.origCells, s.origBounds, s.origin, s.w, s.h, cw, ch);
+      marquee = { from: s.origin, to: { x: s.origin.x + s.w - 1, y: s.origin.y + s.h - 1 } };
     } else if (selPreview?.path) {
       lassoPath = selPreview.path;
     } else if (selPreview?.rect) {
       marquee = selPreview.rect;
     } else if (selection.active && selection.mask.length > 0) {
       selectionMask = selection.mask;
+    }
+
+    // Transform-tool resize handles, at the floating session rect or the selection bbox.
+    if (view.activeTool === 'transform' && (scaleSession || selBounds)) {
+      const rect = scaleSession ? sessionRect(scaleSession) : selBounds!;
+      transformHandles = selectionHandles(rect).map((hnd) => ({ x: hnd.gx, y: hnd.gy }));
     }
 
     renderOverlay(overlayCtx, {
@@ -655,6 +732,7 @@
       lassoPath,
       selectionMask,
       coloredCells,
+      transformHandles,
     });
   }
 
@@ -669,6 +747,11 @@
     if (showShortcuts) return;
     if (e.key === 'Escape') {
       panState = null;
+      // Cancel a floating scale session, restoring the lifted source intact.
+      if (scaleSession) {
+        cancelScaleSession();
+        return;
+      }
       // Cancel an in-progress move drag (restore source, keep the selection).
       if (moveGesture?.dragging) {
         cancelMoveDrag();
@@ -703,8 +786,11 @@
         pasteAtCursor();
       }
     } else if (e.key === 'Enter') {
-      // Confirm / merge a floating (pasted or moved) selection into the layer.
-      if (selection.active) {
+      // Confirm a floating transform session, or merge a floating selection.
+      if (scaleSession) {
+        e.preventDefault();
+        commitScaleSession();
+      } else if (selection.active) {
         e.preventDefault();
         deselect();
       }
@@ -840,7 +926,6 @@
    * the floating ghost. The actual pixels move on release (one undo step).
    */
   function handleMoveDown(e: PointerEvent): void {
-    const w = doc.info?.width ?? 0;
     const at = mapPointerToCanvas(e.clientX, e.clientY, toolView());
     const inside = selection.active && (maskSet?.has(`${at.x},${at.y}`) ?? false);
     if (!inside) {
@@ -850,16 +935,7 @@
     const cel = activeCel();
     if (!cel) return;
     const source = selection.mask.map((p) => ({ x: p.x, y: p.y }));
-    const ghost: ColoredCell[] = [];
-    const temp = new Uint8Array(cel.buf);
-    for (const p of source) {
-      const idx = (p.y * w + p.x) * 4;
-      const r = temp[idx], g = temp[idx + 1], b = temp[idx + 2], a = temp[idx + 3];
-      if (r !== 0 || g !== 0 || b !== 0 || a !== 0) {
-        ghost.push({ x: p.x, y: p.y, css: `rgba(${r}, ${g}, ${b}, ${a / 255})` });
-      }
-      temp[idx] = 0; temp[idx + 1] = 0; temp[idx + 2] = 0; temp[idx + 3] = 0;
-    }
+    const { cells: ghost, temp } = liftSelection(cel.buf, source);
     moveGesture = {
       startX: at.x, startY: at.y, dx: 0, dy: 0,
       dragging: true, committing: false,
@@ -909,12 +985,190 @@
 
   /** Re-upload the active cel's true pixels, undoing the live source-clear. */
   function restoreMoveSource(): void {
-    const cel = moveGesture?.cel;
+    restoreCel(moveGesture?.cel);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Selection transform (flip / rotate / scale) — handled by the shell.
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Lift the selection content: capture non-transparent colours as ghost cells
+   * and return a copy of the cel buffer with those source pixels cleared (for the
+   * live emptied-source preview). Shared by the move and transform gestures.
+   */
+  function liftSelection(buf: Uint8Array, mask: Coord[]): { cells: ColoredCell[]; temp: Uint8Array } {
+    const w = doc.info?.width ?? 0;
+    const cells: ColoredCell[] = [];
+    const temp = new Uint8Array(buf);
+    for (const p of mask) {
+      const idx = (p.y * w + p.x) * 4;
+      const r = temp[idx], g = temp[idx + 1], b = temp[idx + 2], a = temp[idx + 3];
+      if (r !== 0 || g !== 0 || b !== 0 || a !== 0) {
+        cells.push({ x: p.x, y: p.y, css: `rgba(${r}, ${g}, ${b}, ${a / 255})` });
+      }
+      temp[idx] = 0; temp[idx + 1] = 0; temp[idx + 2] = 0; temp[idx + 3] = 0;
+    }
+    return { cells, temp };
+  }
+
+  /** Re-upload a cel's true pixels, undoing a live source-clear lift. */
+  function restoreCel(cel: { layerId: string; frameIndex: number } | null | undefined): void {
     if (!cel) return;
     const buf = pixelCache.cels.get(celKey(cel.layerId, cel.frameIndex));
     if (!buf) return;
     renderer?.uploadCels([{ layerId: cel.layerId, frameIndex: cel.frameIndex, data: buf }]);
     renderer?.render();
+  }
+
+  /** Apply a flip / rotate to the active selection; commits any pending scale session first. */
+  function applyTransformOp(op: TransformOp): void {
+    if (scaleSession) commitScaleSession();
+    if (!selection.active || selection.mask.length === 0) return;
+    const w = doc.info?.width ?? 0;
+    const h = doc.info?.height ?? 0;
+    submitCommand(transformSelectionCmd(op)).catch(console.error);
+    selection.mask = transformMask(selection.mask, op, w, h);
+  }
+
+  /**
+   * Scale via the panel: start (or update) a non-destructive floating session sized
+   * `width`×`height`, anchored at the selection's top-left. Confirm with Enter, by
+   * clicking away on the canvas, or by switching tools.
+   */
+  function applySelectionScale(width: number, height: number): void {
+    if (scaleSession) {
+      const b = scaleSession.origBounds;
+      const w2 = integerSnap ? snapToIntegerFactor(b.w, width) : width;
+      const h2 = integerSnap ? snapToIntegerFactor(b.h, height) : height;
+      scaleSession = {
+        ...scaleSession,
+        origin: { x: b.minX, y: b.minY }, w: w2, h: h2,
+        dragging: false, handle: null,
+      };
+      return;
+    }
+    const b = selBounds;
+    if (!b) return;
+    const cel = activeCel();
+    if (!cel) return;
+    const w2 = integerSnap ? snapToIntegerFactor(b.w, width) : width;
+    const h2 = integerSnap ? snapToIntegerFactor(b.h, height) : height;
+    const origMask = selection.mask.map((p) => ({ x: p.x, y: p.y }));
+    const { cells: origCells, temp } = liftSelection(cel.buf, origMask);
+    scaleSession = {
+      cel: { layerId: cel.layerId, frameIndex: cel.frameIndex },
+      origMask, origBounds: b, origCells,
+      origin: { x: b.minX, y: b.minY }, w: w2, h: h2,
+      dragging: false, handle: null, committing: false,
+    };
+    renderer?.uploadCels([{ layerId: cel.layerId, frameIndex: cel.frameIndex, data: temp }]);
+    renderer?.render();
+  }
+
+  /** Continuous (unfloored) grid coordinate of a client pointer position. */
+  function pointerToGridFloat(clientX: number, clientY: number): { gx: number; gy: number } {
+    const rect = canvas?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    return {
+      gx: (clientX - rect.left - view.panX) / view.zoom,
+      gy: (clientY - rect.top - view.panY) / view.zoom,
+    };
+  }
+
+  /** The current floating session rectangle as a Bounds (for handles + resize basis). */
+  function sessionRect(s: { origin: Coord; w: number; h: number }): Bounds {
+    return { minX: s.origin.x, minY: s.origin.y, maxX: s.origin.x + s.w - 1, maxY: s.origin.y + s.h - 1, w: s.w, h: s.h };
+  }
+
+  /**
+   * Transform-tool pointer-down: grab a bbox handle to (re)start a scale drag. The
+   * original content is lifted ONCE per session; re-grabbing keeps resampling from
+   * it, so repeated resizes never compound. A press away from any handle confirms a
+   * floating session.
+   */
+  function handleTransformDown(e: PointerEvent): void {
+    if (scaleSession?.committing) return;
+    const { gx, gy } = pointerToGridFloat(e.clientX, e.clientY);
+    const tol = Math.max(0.5, 8 / view.zoom);
+    if (scaleSession) {
+      const handle = hitTestHandle(selectionHandles(sessionRect(scaleSession)), gx, gy, tol);
+      if (handle) {
+        scaleSession = { ...scaleSession, handle, dragging: true };
+      } else {
+        commitScaleSession();
+      }
+      return;
+    }
+    const b = selBounds;
+    if (!b) return;
+    const handle = hitTestHandle(selectionHandles(b), gx, gy, tol);
+    if (!handle) return;
+    const cel = activeCel();
+    if (!cel) return;
+    const origMask = selection.mask.map((p) => ({ x: p.x, y: p.y }));
+    const { cells: origCells, temp } = liftSelection(cel.buf, origMask);
+    scaleSession = {
+      cel: { layerId: cel.layerId, frameIndex: cel.frameIndex },
+      origMask, origBounds: b, origCells,
+      origin: { x: b.minX, y: b.minY }, w: b.w, h: b.h,
+      dragging: true, handle, committing: false,
+    };
+    renderer?.uploadCels([{ layerId: cel.layerId, frameIndex: cel.frameIndex, data: temp }]);
+    renderer?.render();
+  }
+
+  /** Update the live scale rectangle from the dragged handle + clamped cursor. */
+  function updateScaleDrag(e: PointerEvent): void {
+    const s = scaleSession;
+    if (!s || !s.handle) return;
+    const w = doc.info?.width ?? 0;
+    const h = doc.info?.height ?? 0;
+    const { gx, gy } = pointerToGridFloat(e.clientX, e.clientY);
+    const cgx = Math.max(0, Math.min(w, gx));
+    const cgy = Math.max(0, Math.min(h, gy));
+    const r = resizeFromHandle(s.handle, sessionRect(s), cgx, cgy, {
+      lockAspect: e.shiftKey,
+      snapInteger: integerSnap,
+      origW: s.origBounds.w,
+      origH: s.origBounds.h,
+    });
+    scaleSession = { ...s, origin: r.origin, w: r.width, h: r.height };
+  }
+
+  /** End the drag but keep the session floating (non-destructive — nothing baked yet). */
+  function endScaleDrag(): void {
+    if (!scaleSession) return;
+    scaleSession = { ...scaleSession, dragging: false, handle: null };
+  }
+
+  /**
+   * Confirm the floating scale: bake ONE `scale_selection` resampling the pristine
+   * original to the final rect. A rect equal to the original is a no-op → cancel, so
+   * a round-trip back to the original size restores the original pixels exactly.
+   */
+  function commitScaleSession(): void {
+    const s = scaleSession;
+    if (!s || s.committing) return;
+    const b = s.origBounds;
+    if (s.origin.x === b.minX && s.origin.y === b.minY && s.w === b.w && s.h === b.h) {
+      cancelScaleSession();
+      return;
+    }
+    const w = doc.info?.width ?? 0;
+    const h = doc.info?.height ?? 0;
+    submitCommand(scaleSelectionCmd(s.origin, s.w, s.h)).catch((err) => {
+      console.error(err);
+      restoreCel(s.cel);
+      scaleSession = null;
+    });
+    selection.mask = scaleMask(s.origMask, s.origin, s.w, s.h, w, h);
+    scaleSession = { ...s, dragging: false, handle: null, committing: true };
+  }
+
+  /** Discard the floating session, restoring the lifted source pixels untouched. */
+  function cancelScaleSession(): void {
+    restoreCel(scaleSession?.cel);
+    scaleSession = null;
   }
 
   // ---------------------------------------------------------------------------
@@ -1252,7 +1506,19 @@
   <!-- Left: tool sidebar -->
   <aside class="sidebar-left" data-testid="sidebar-left">
     <Toolbar activeTool={view.activeTool} onToolChange={selectTool} />
-    <BrushSettings activeTool={view.activeTool} settings={view.brush} onSettingsChange={(s) => { view.brush = s; }} />
+    {#if view.activeTool === 'transform'}
+      <TransformPanel
+        active={selection.active || scaleSession !== null}
+        width={transformSize.w}
+        height={transformSize.h}
+        onTransform={applyTransformOp}
+        onScale={applySelectionScale}
+        integerSnap={integerSnap}
+        onIntegerSnapChange={(v) => { integerSnap = v; }}
+      />
+    {:else}
+      <BrushSettings activeTool={view.activeTool} settings={view.brush} onSettingsChange={(s) => { view.brush = s; }} />
+    {/if}
   </aside>
 
   <!-- Centre: canvas -->

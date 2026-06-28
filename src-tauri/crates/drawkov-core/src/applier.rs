@@ -280,6 +280,14 @@ fn apply_command_inner(
             let (inv, dir, n) = selection::apply_clear_selection(doc, editor)?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
+        Command::TransformSelection { op } => {
+            let (inv, dir, n) = selection::apply_transform_selection(doc, editor, op)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
+        Command::ScaleSelection { origin, width, height } => {
+            let (inv, dir, n) = selection::apply_scale_selection(doc, editor, origin, width, height)?;
+            Ok(commit(revision, history, actor, inv, dir, n))
+        }
 
         // ── Layers ──────────────────────────────────────────────────────────
         Command::NewLayer { name, above } => {

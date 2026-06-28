@@ -47,6 +47,12 @@ export type BlendMode =
 /** Frame-tag playback direction. */
 export type TagDirection = 'forward' | 'reverse' | 'ping_pong';
 
+/**
+ * Rigid / reflective transform applied to the active selection.
+ * Wire values mirror Rust `TransformOp` snake_case rename.
+ */
+export type TransformOp = 'flip_h' | 'flip_v' | 'rotate_cw' | 'rotate_ccw' | 'rotate_180';
+
 /** MCP audit event kind. */
 export type AuditKind = 'tool_call' | 'resource_read' | 'consent' | 'panic' | 'denied';
 
@@ -239,6 +245,30 @@ export interface CmdClearSelection {
   type: 'clear_selection';
 }
 
+/**
+ * Flip / rotate the active selection in place (footprint preserved for flips and
+ * 180°, swapped W×H for 90° rotates, anchored at the selection's bounding-box
+ * top-left and clipped to the canvas).
+ */
+export interface CmdTransformSelection {
+  type: 'transform_selection';
+  op: TransformOp;
+}
+
+/**
+ * Nearest-neighbour resample of the active selection's bounding-box content into
+ * a `width`×`height` rectangle whose top-left is `origin` (clipped to canvas).
+ */
+export interface CmdScaleSelection {
+  type: 'scale_selection';
+  /** Top-left of the destination rectangle, in canvas pixels. */
+  origin: Coord;
+  /** Destination width in pixels (≥ 1). */
+  width: number;
+  /** Destination height in pixels (≥ 1). */
+  height: number;
+}
+
 // --- layers ---
 
 export interface CmdNewLayer {
@@ -417,6 +447,8 @@ export type Command =
   | CmdDeleteSelection
   | CmdSelectMask
   | CmdClearSelection
+  | CmdTransformSelection
+  | CmdScaleSelection
   | CmdNewLayer
   | CmdDeleteLayer
   | CmdRenameLayer

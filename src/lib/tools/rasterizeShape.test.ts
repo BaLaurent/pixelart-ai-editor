@@ -134,6 +134,7 @@ describe('shape preview pipeline (tool \u2192 rasterise \u2192 overlay)', () => 
       lassoPath: null,
       selectionMask: null,
       coloredCells: null,
+      transformHandles: null,
     });
 
     // zoom 1, dpr 1 → device px == document px. The four rim extrema get filled.

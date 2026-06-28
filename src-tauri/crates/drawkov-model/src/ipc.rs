@@ -20,6 +20,8 @@ pub const CMD_MOVE_SELECTION: &str = "move_selection";
 pub const CMD_COPY: &str = "copy";
 pub const CMD_PASTE: &str = "paste";
 pub const CMD_DELETE_SELECTION: &str = "delete_selection";
+pub const CMD_TRANSFORM_SELECTION: &str = "transform_selection";
+pub const CMD_SCALE_SELECTION: &str = "scale_selection";
 
 // # Layers
 pub const CMD_NEW_LAYER: &str = "new_layer";

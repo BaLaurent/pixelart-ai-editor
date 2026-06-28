@@ -106,6 +106,7 @@ describe('renderOverlay', () => {
       lassoPath: null,
       selectionMask: null,
       coloredCells: null,
+      transformHandles: null,
     });
 
     // Identity transform + full-backing clear (device space).
@@ -135,6 +136,7 @@ describe('renderOverlay', () => {
       lassoPath: null,
       selectionMask: null,
       coloredCells: null,
+      transformHandles: null,
     });
 
     // Position still tracks the footprint (cell = 4).
@@ -160,6 +162,7 @@ describe('renderOverlay', () => {
       lassoPath: null,
       selectionMask: null,
       coloredCells: null,
+      transformHandles: null,
     });
 
     expect(calls.clearRect[0]).toEqual([0, 0, 80, 60]);
@@ -206,6 +209,7 @@ describe('renderOverlay selection marquee', () => {
     lassoPath: null,
     selectionMask: null,
     coloredCells: null,
+    transformHandles: null,
   };
 
   it('strokes a two-tone marching-ants outline when a marquee is present', () => {

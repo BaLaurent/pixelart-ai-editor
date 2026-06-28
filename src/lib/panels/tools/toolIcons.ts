@@ -87,6 +87,15 @@ export const TOOL_ICONS: Record<ToolName, string> = {
     `<rect x="5.6" y="5.6" width="4.8" height="4.8" rx="0.4" stroke-dasharray="1.6 1.2"/>` +
     '</svg>',
 
+  transform:
+    SVG +
+    `<rect x="3" y="3" width="10" height="10" rx="0.4" stroke-dasharray="2 1.4"/>` +
+    `<rect x="1.7" y="1.7" width="2.2" height="2.2"${F}/>` +
+    `<rect x="12.1" y="1.7" width="2.2" height="2.2"${F}/>` +
+    `<rect x="1.7" y="12.1" width="2.2" height="2.2"${F}/>` +
+    `<rect x="12.1" y="12.1" width="2.2" height="2.2"${F}/>` +
+    '</svg>',
+
   pan:
     SVG +
     `<path d="M8 2.4v11.2"/>` +

@@ -98,6 +98,11 @@ export interface OverlayInput {
    * the source is cleared on the main canvas. Null when idle.
    */
   coloredCells: ColoredCell[] | null;
+  /**
+   * Resize-handle anchor points (grid-corner coordinates, may be fractional) for
+   * the transform tool's selection bounding box. Null when not transforming.
+   */
+  transformHandles: Coord[] | null;
 }
 
 const STROKE_ERASE_FILL = 'rgba(255, 255, 255, 0.35)';
@@ -181,6 +186,11 @@ export function renderOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput
   if (input.selectionMask && input.selectionMask.length > 0) {
     drawOutline(ctx, footprintOutlineSegments(input.selectionMask), devX, devY);
   }
+
+  // 7. Transform handles — solid squares at the selection bbox corners/edges.
+  if (input.transformHandles && input.transformHandles.length > 0) {
+    drawHandles(ctx, input.transformHandles, devX, devY);
+  }
 }
 
 function drawOutline(
@@ -197,6 +207,27 @@ function drawOutline(
     path.lineTo(Math.round(devX(s.x2)), Math.round(devY(s.y2)));
   }
   strokeMarchingAnts(ctx, path);
+}
+
+/** Solid resize handles (light square + dark border) at grid-corner points. */
+function drawHandles(
+  ctx: CanvasRenderingContext2D,
+  handles: Coord[],
+  devX: (g: number) => number,
+  devY: (g: number) => number,
+): void {
+  const size = 7;
+  const half = size / 2;
+  ctx.setLineDash([]);
+  for (const h of handles) {
+    const x = Math.round(devX(h.x) - half);
+    const y = Math.round(devY(h.y) - half);
+    ctx.fillStyle = OUTLINE_LIGHT;
+    ctx.fillRect(x, y, size, size);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = OUTLINE_DARK;
+    ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
+  }
 }
 
 /** Two-tone marching-ants stroke: light solid underlay + dark dashes on top. */

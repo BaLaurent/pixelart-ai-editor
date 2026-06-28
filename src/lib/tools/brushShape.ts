@@ -16,6 +16,8 @@ export function getBrushPixels(
   canvasHeight: number,
 ): Coord[] {
   const { size, dithering, pattern, invert } = brush;
+  const spacing = Math.max(1, Math.floor(brush.patternSpacing ?? 2));
+  const thickness = Math.max(1, Math.min(Math.floor(brush.patternThickness ?? 1), spacing));
 
   if (size <= 1) {
     // Skip pattern filtering for single-pixel brush
@@ -35,7 +37,7 @@ export function getBrushPixels(
       const x = center.x + dx;
       const y = center.y + dy;
       if (x < 0 || y < 0 || x >= canvasWidth || y >= canvasHeight) continue;
-      if (dithering && pattern !== null && patternHit(x, y, pattern) === invert) continue;
+      if (dithering && pattern !== null && patternHit(x, y, pattern, spacing, thickness) === invert) continue;
       pixels.push({ x, y });
     }
   }
@@ -47,13 +49,19 @@ export function getBrushPixels(
   return pixels;
 }
 
-function patternHit(x: number, y: number, pattern: BrushPattern): boolean {
+/** True when (x,y) falls on the pattern's "on" cells, given period `spacing` and band width `thickness`. */
+function patternHit(x: number, y: number, pattern: BrushPattern, spacing: number, thickness: number): boolean {
   switch (pattern) {
-    case 'checkerboard': return (x + y) % 2 === 0;
-    case 'dots':         return x % 3 === 0 && y % 3 === 0;
-    case 'horizontal':   return y % 2 === 0;
-    case 'vertical':     return x % 2 === 0;
-    case 'diagonal_down': return ((x - y) % 3 + 3) % 3 === 0;
-    case 'diagonal_up':   return ((x + y) % 3 + 3) % 3 === 0;
+    case 'checkerboard':  return (Math.floor(x / spacing) + Math.floor(y / spacing)) % 2 === 0;
+    case 'dots':          return band(x, spacing, thickness) && band(y, spacing, thickness);
+    case 'horizontal':    return band(y, spacing, thickness);
+    case 'vertical':      return band(x, spacing, thickness);
+    case 'diagonal_down': return band(x - y, spacing, thickness);
+    case 'diagonal_up':   return band(x + y, spacing, thickness);
   }
+}
+
+/** True when `v` lies within the first `thickness` cells of each `spacing`-wide period (handles negatives). */
+function band(v: number, spacing: number, thickness: number): boolean {
+  return (((v % spacing) + spacing) % spacing) < thickness;
 }

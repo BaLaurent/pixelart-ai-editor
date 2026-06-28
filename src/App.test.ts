@@ -520,6 +520,109 @@ describe('Selection move + paste', () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+describe('Selection transform', () => {
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  function emitted(type: string): Array<Record<string, unknown>> {
+    return mockInvoke.mock.calls
+      .filter((a: unknown[]) => a[0] === 'submit_command')
+      .map((a: unknown[]) => (a[1] as { cmd: Record<string, unknown> }).cmd)
+      .filter((c) => c.type === type);
+  }
+
+  afterEach(() => {
+    selection.active = false;
+    selection.mask = [];
+    view.activeTool = 'pencil';
+    view.zoom = 1;
+    view.panX = 0;
+    view.panY = 0;
+  });
+
+  it('renders a Transform tool button in the toolbar', () => {
+    const { getByRole } = render(App);
+    expect(getByRole('button', { name: 'Transform' })).toBeTruthy();
+  });
+
+  it('a transform shortcut flips the active selection via transform_selection', async () => {
+    render(App);
+    await settle();
+    selection.active = true;
+    selection.mask = [{ x: 1, y: 1 }, { x: 3, y: 1 }];
+
+    await fireEvent.keyDown(window, { key: 'H', shiftKey: true, bubbles: true });
+
+    expect(emitted('transform_selection').at(-1)).toMatchObject({ op: 'flip_h' });
+  });
+
+  it('a handle drag floats (no bake) until confirmed, then commits one scale_selection', async () => {
+    const { getByTestId } = render(App);
+    await settle();
+    view.zoom = 4; view.panX = 0; view.panY = 0;
+    view.activeTool = 'transform';
+    selection.active = true;
+    selection.mask = [{ x: 4, y: 4 }, { x: 5, y: 4 }, { x: 4, y: 5 }, { x: 5, y: 5 }];
+    setCel('L1', 0, new Uint8Array(16 * 16 * 4));
+    const canvas = getByTestId('draw-canvas') as HTMLCanvasElement;
+
+    // The 'se' handle sits at grid corner (6,6) → client (24,24) at zoom 4.
+    await fireEvent.pointerDown(canvas, { clientX: 24, clientY: 24, buttons: 1, pointerId: 1 });
+    await fireEvent.pointerMove(canvas, { clientX: 32, clientY: 32, buttons: 1, pointerId: 1 });
+    await fireEvent.pointerUp(canvas,   { clientX: 32, clientY: 32, buttons: 0, pointerId: 1 });
+
+    // Floating — nothing is baked yet.
+    expect(emitted('scale_selection')).toHaveLength(0);
+
+    // Enter confirms → exactly one bake, resampled from the pristine original.
+    await fireEvent.keyDown(window, { key: 'Enter', bubbles: true });
+    const scales = emitted('scale_selection');
+    expect(scales).toHaveLength(1);
+    expect(scales[0]).toMatchObject({ origin: { x: 4, y: 4 }, width: 4, height: 4 });
+  });
+
+  it('scaling down then back to the original size is non-destructive (no bake on confirm)', async () => {
+    const { getByTestId } = render(App);
+    await settle();
+    view.zoom = 4; view.panX = 0; view.panY = 0;
+    view.activeTool = 'transform';
+    selection.active = true;
+    selection.mask = [{ x: 4, y: 4 }, { x: 5, y: 4 }, { x: 4, y: 5 }, { x: 5, y: 5 }];
+    setCel('L1', 0, new Uint8Array(16 * 16 * 4));
+    const canvas = getByTestId('draw-canvas') as HTMLCanvasElement;
+
+    // Shrink: drag 'se' (client 24,24 = grid 6,6) inward to grid (5,5) = client (20,20) → 1×1.
+    await fireEvent.pointerDown(canvas, { clientX: 24, clientY: 24, buttons: 1, pointerId: 1 });
+    await fireEvent.pointerMove(canvas, { clientX: 20, clientY: 20, buttons: 1, pointerId: 1 });
+    await fireEvent.pointerUp(canvas,   { clientX: 20, clientY: 20, buttons: 0, pointerId: 1 });
+
+    // Re-grab the now-1×1 'se' handle (grid 5,5 = client 20,20) and drag back to the original.
+    await fireEvent.pointerDown(canvas, { clientX: 20, clientY: 20, buttons: 1, pointerId: 1 });
+    await fireEvent.pointerMove(canvas, { clientX: 24, clientY: 24, buttons: 1, pointerId: 1 });
+    await fireEvent.pointerUp(canvas,   { clientX: 24, clientY: 24, buttons: 0, pointerId: 1 });
+
+    // Back to the original rect → confirm is a no-op: nothing baked, original intact.
+    await fireEvent.keyDown(window, { key: 'Enter', bubbles: true });
+    expect(emitted('scale_selection')).toHaveLength(0);
+  });
+
+  it('a transform-tool press away from any handle emits no scale_selection', async () => {
+    const { getByTestId } = render(App);
+    await settle();
+    view.zoom = 4; view.panX = 0; view.panY = 0;
+    view.activeTool = 'transform';
+    selection.active = true;
+    selection.mask = [{ x: 4, y: 4 }, { x: 5, y: 4 }, { x: 4, y: 5 }, { x: 5, y: 5 }];
+    setCel('L1', 0, new Uint8Array(16 * 16 * 4));
+    const canvas = getByTestId('draw-canvas') as HTMLCanvasElement;
+
+    await fireEvent.pointerDown(canvas, { clientX: 40, clientY: 40, buttons: 1, pointerId: 1 });
+    await fireEvent.pointerUp(canvas,   { clientX: 40, clientY: 40, buttons: 0, pointerId: 1 });
+
+    expect(emitted('scale_selection')).toHaveLength(0);
+  });
+});
+
 describe('Brush cursor visibility', () => {
   const settle = () => new Promise((r) => setTimeout(r, 0));
 

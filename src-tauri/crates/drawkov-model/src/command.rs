@@ -27,6 +27,17 @@ pub struct PixelEntry {
     pub color: Color,
 }
 
+/// Rigid / reflective transform op applied to the active selection.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TransformOp {
+    FlipH,
+    FlipV,
+    RotateCw,
+    RotateCcw,
+    Rotate180,
+}
+
 /// Every action that can mutate a document.
 ///
 /// Serialised as an internally-tagged JSON object with `"type"` in snake_case.
@@ -190,6 +201,12 @@ pub enum Command {
 
     /// Clear the active selection (deselect); pixels are untouched.
     ClearSelection,
+
+    /// Flip or rotate the active selection in place (anchored at its bbox top-left, clipped to canvas).
+    TransformSelection { op: TransformOp },
+
+    /// Nearest-neighbour resample the active selection's bbox content into a `width`×`height` rect at `origin`.
+    ScaleSelection { origin: Coord, width: u32, height: u32 },
 
     // ── Layers ────────────────────────────────────────────────────────────
     /// Create a new layer.
@@ -723,4 +740,24 @@ mod tests {
         assert_eq!(v["type"], "set_layer_group");
         assert!(v["group_id"].is_null());
     }
+    #[test]
+    fn transform_selection_serde() {
+        let v = serde_json::to_value(Command::TransformSelection { op: TransformOp::RotateCw }).unwrap();
+        assert_eq!(v["type"], "transform_selection");
+        assert_eq!(v["op"], "rotate_cw");
+        let c2: Command = serde_json::from_value(v).unwrap();
+        assert!(matches!(c2, Command::TransformSelection { op: TransformOp::RotateCw }));
+    }
+
+    #[test]
+    fn scale_selection_serde() {
+        let v = serde_json::to_value(Command::ScaleSelection { origin: Coord { x: 2, y: 3 }, width: 4, height: 5 }).unwrap();
+        assert_eq!(v["type"], "scale_selection");
+        assert_eq!(v["origin"]["x"], 2);
+        assert_eq!(v["width"], 4);
+        assert_eq!(v["height"], 5);
+        let c2: Command = serde_json::from_value(v).unwrap();
+        assert!(matches!(c2, Command::ScaleSelection { width: 4, height: 5, .. }));
+    }
+
 }

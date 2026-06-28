@@ -28,6 +28,10 @@ export interface BrushSettings {
   pattern: BrushPattern | null;
   /** When true, the pattern mask is inverted (paints the cells it would otherwise skip). */
   invert: boolean;
+  /** Pattern repeat period in pixels: gap between dotted/lined cells, or the checkerboard block size. >= 1. Default 2. */
+  patternSpacing?: number;
+  /** Width in pixels of each pattern band (line/dot thickness). Clamped to [1, patternSpacing]. Ignored by checkerboard. Default 1. */
+  patternThickness?: number;
   /** Shape tools (rect/ellipse): outline (false) vs solid fill. Default false. */
   filled?: boolean;
   /** Magic wand: max per-channel RGBA distance for a color match. 0 = exact. Default 0. */

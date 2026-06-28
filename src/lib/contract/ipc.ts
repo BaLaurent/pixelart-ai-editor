@@ -26,6 +26,8 @@ export const CMD_MOVE_SELECTION = 'move_selection' as const;
 export const CMD_COPY = 'copy' as const;
 export const CMD_PASTE = 'paste' as const;
 export const CMD_DELETE_SELECTION = 'delete_selection' as const;
+export const CMD_TRANSFORM_SELECTION = 'transform_selection' as const;
+export const CMD_SCALE_SELECTION = 'scale_selection' as const;
 
 // layers
 export const CMD_NEW_LAYER = 'new_layer' as const;

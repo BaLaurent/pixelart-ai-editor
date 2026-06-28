@@ -28,7 +28,7 @@ pub mod settings;
 pub use api::{CommandSink, DocInfo, DocRead, FrameInfo, LayerInfo, PaletteInfo, Receipt, TagInfo};
 pub use audit::{AuditEntry, AuditKind, AuditSink};
 pub use capability::requires_rw;
-pub use command::{Command, PixelEntry};
+pub use command::{Command, PixelEntry, TransformOp};
 pub use error::CoreError;
 pub use ids::{Actor, BlendMode, Color, ColorMode, Coord, Revision, TagDirection};
 pub use macro_def::MacroDef;

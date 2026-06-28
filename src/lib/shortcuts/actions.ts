@@ -9,7 +9,7 @@
 
 import { TOOLS } from '$lib/tools/registry.js';
 
-export type ShortcutCategory = 'Tools' | 'Tool Options' | 'Patterns';
+export type ShortcutCategory = 'Tools' | 'Tool Options' | 'Patterns' | 'Transform';
 
 export interface ShortcutAction {
   /** Stable id, also used as the key in the persisted overrides map. */
@@ -46,15 +46,24 @@ const PATTERN_ACTIONS: ShortcutAction[] = [
   { id: 'pattern.diagonal_up',   label: 'Diagonal \u2197 pattern', category: 'Patterns', defaultKey: '7' },
 ];
 
-/** All bindable actions, in display order: Tools, then Tool Options, then Patterns. */
+const TRANSFORM_ACTIONS: ShortcutAction[] = [
+  { id: 'transform.flip_h',     label: 'Flip Horizontal',    category: 'Transform', defaultKey: 'Shift+H' },
+  { id: 'transform.flip_v',     label: 'Flip Vertical',      category: 'Transform', defaultKey: 'Shift+V' },
+  { id: 'transform.rotate_cw',  label: 'Rotate 90\u00b0 CW',      category: 'Transform', defaultKey: 'Shift+R' },
+  { id: 'transform.rotate_ccw', label: 'Rotate 90\u00b0 CCW',     category: 'Transform', defaultKey: 'Shift+L' },
+  { id: 'transform.rotate_180', label: 'Rotate 180\u00b0',        category: 'Transform', defaultKey: 'Shift+U' },
+];
+
+/** All bindable actions, in display order: Tools, Tool Options, Patterns, Transform. */
 export const SHORTCUT_ACTIONS: ShortcutAction[] = [
   ...TOOL_ACTIONS,
   ...OPTION_ACTIONS,
   ...PATTERN_ACTIONS,
+  ...TRANSFORM_ACTIONS,
 ];
 
 /** Categories in display order. */
-export const SHORTCUT_CATEGORIES: ShortcutCategory[] = ['Tools', 'Tool Options', 'Patterns'];
+export const SHORTCUT_CATEGORIES: ShortcutCategory[] = ['Tools', 'Tool Options', 'Patterns', 'Transform'];
 
 /**
  * Effective key for an action given the user overrides.

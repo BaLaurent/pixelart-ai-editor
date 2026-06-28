@@ -23,7 +23,7 @@ export const view = $state({
   /** Foreground color: `#rrggbbaa` in RGBA mode; bare decimal index in indexed mode. */
   activeColor: '#000000ff' as Color,
   /** Brush shape settings forwarded into every draw tool. */
-  brush: { size: 1, dithering: false, pattern: null, invert: false, filled: false, tolerance: 0, contiguous: true, contact: false } as BrushSettings,
+  brush: { size: 1, dithering: false, pattern: null, invert: false, patternSpacing: 2, patternThickness: 1, filled: false, tolerance: 0, contiguous: true, contact: false } as BrushSettings,
   /** Whether the pixel grid overlay is shown. */
   gridVisible: false,
   /** Onion-skin settings shared between the Timeline panel and the renderer. */

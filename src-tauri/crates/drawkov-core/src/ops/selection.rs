@@ -15,7 +15,7 @@ use crate::history::{MetaPatch, Patch, PixelPatch};
 use crate::ops::pixels::{get_cel_buffer_linked, read_pixel_at_linked};
 use crate::state::{ClipboardBuffer, EditorState, SelectionRegion};
 use crate::validate;
-use drawkov_model::{CoreError, Document, PixelBuffer};
+use drawkov_model::{CoreError, Coord, Document, PixelBuffer, TransformOp};
 use std::collections::BTreeSet;
 
 // ─── SelectRegion ──────────────────────────────────────────────────────────
@@ -151,6 +151,246 @@ pub fn apply_move_selection(
         inv_pixels.push((sx, sy, old_src));
     }
     for (&(dx2, dy2, new_color), &(_, _, old_dst)) in dest_writes.iter().zip(old_dest_values.iter())
+    {
+        dir_pixels.push((dx2, dy2, new_color));
+        inv_pixels.push((dx2, dy2, old_dst));
+    }
+
+    let dir_pp = PixelPatch {
+        layer_idx,
+        frame_idx,
+        pixels: dir_pixels,
+    };
+    let inv_pp = PixelPatch {
+        layer_idx,
+        frame_idx,
+        pixels: inv_pixels,
+    };
+
+    let old_sel = editor.selection.clone();
+    let new_sel = SelectionRegion {
+        layer_idx,
+        pixels: new_pixels,
+    };
+    editor.selection = Some(new_sel.clone());
+
+    let affected = (lifted.len() + dest_writes.len()) as u64;
+    Ok((
+        Patch::compound(inv_pp, MetaPatch::selection(old_sel)),
+        Patch::compound(dir_pp, MetaPatch::selection(Some(new_sel))),
+        affected,
+    ))
+}
+
+// ─── TransformSelection ────────────────────────────────────────────────────
+
+/// Flip or rotate the active selection in place (anchored at bbox top-left, clipped to canvas).
+pub fn apply_transform_selection(
+    doc: &mut Document,
+    editor: &mut EditorState,
+    op: TransformOp,
+) -> Result<(Patch, Patch, u64), CoreError> {
+    let sel = editor
+        .selection
+        .as_ref()
+        .ok_or_else(|| CoreError::InvalidParams("no active selection to transform".into()))?
+        .clone();
+
+    validate::validate_layer_unlocked(sel.layer_idx, doc)?;
+
+    let layer_idx = sel.layer_idx;
+    let frame_idx = doc.active_frame;
+    let (w, h) = (doc.width, doc.height);
+
+    let (x_min, y_min, x_max, y_max) = sel
+        .bounds()
+        .ok_or_else(|| CoreError::InvalidParams("selection is empty".into()))?;
+    let bbox_w = (x_max - x_min + 1) as i64;
+    let bbox_h = (y_max - y_min + 1) as i64;
+
+    // Lift (src, color) for every selected pixel (all already in bounds).
+    let lifted: Vec<(u32, u32, [u8; 4])> = sel
+        .pixels
+        .iter()
+        .map(|&(x, y)| (x, y, read_pixel_at_linked(doc, layer_idx, frame_idx, x, y)))
+        .collect();
+
+    // Forward-map each pixel through the transform op; clip to canvas.
+    let mut dest_writes: Vec<(u32, u32, [u8; 4])> = Vec::new();
+    let mut new_pixels: BTreeSet<(u32, u32)> = BTreeSet::new();
+    for &(sx, sy, raw) in &lifted {
+        let rx = sx as i64 - x_min as i64;
+        let ry = sy as i64 - y_min as i64;
+        let (dx2, dy2) = match op {
+            TransformOp::FlipH => (x_min as i64 + (bbox_w - 1 - rx), sy as i64),
+            TransformOp::FlipV => (sx as i64, y_min as i64 + (bbox_h - 1 - ry)),
+            TransformOp::Rotate180 => (
+                x_min as i64 + (bbox_w - 1 - rx),
+                y_min as i64 + (bbox_h - 1 - ry),
+            ),
+            TransformOp::RotateCw => (x_min as i64 + (bbox_h - 1 - ry), y_min as i64 + rx),
+            TransformOp::RotateCcw => (x_min as i64 + ry, y_min as i64 + (bbox_w - 1 - rx)),
+        };
+        if dx2 >= 0 && dy2 >= 0 && (dx2 as u32) < w && (dy2 as u32) < h {
+            dest_writes.push((dx2 as u32, dy2 as u32, raw));
+            new_pixels.insert((dx2 as u32, dy2 as u32));
+        }
+    }
+
+    // Old values at destination positions (for the inverse patch).
+    let old_dest_values: Vec<(u32, u32, [u8; 4])> = dest_writes
+        .iter()
+        .map(|&(x, y, _)| (x, y, read_pixel_at_linked(doc, layer_idx, frame_idx, x, y)))
+        .collect();
+
+    // Apply: erase sources, then write destinations.
+    {
+        let buf = get_cel_buffer_linked(doc, frame_idx, layer_idx)?;
+        for &(x, y, _) in &lifted {
+            buf.set(x, y, [0u8; 4]);
+        }
+        for &(x, y, raw) in &dest_writes {
+            buf.set(x, y, raw);
+        }
+    }
+
+    // Pixel patches: direct erases sources & writes dests; inverse restores both.
+    let mut dir_pixels: Vec<(u32, u32, [u8; 4])> = Vec::new();
+    let mut inv_pixels: Vec<(u32, u32, [u8; 4])> = Vec::new();
+    for &(sx, sy, old_src) in &lifted {
+        dir_pixels.push((sx, sy, [0u8; 4]));
+        inv_pixels.push((sx, sy, old_src));
+    }
+    for (&(dx2, dy2, new_color), &(_, _, old_dst)) in
+        dest_writes.iter().zip(old_dest_values.iter())
+    {
+        dir_pixels.push((dx2, dy2, new_color));
+        inv_pixels.push((dx2, dy2, old_dst));
+    }
+
+    let dir_pp = PixelPatch {
+        layer_idx,
+        frame_idx,
+        pixels: dir_pixels,
+    };
+    let inv_pp = PixelPatch {
+        layer_idx,
+        frame_idx,
+        pixels: inv_pixels,
+    };
+
+    let old_sel = editor.selection.clone();
+    let new_sel = SelectionRegion {
+        layer_idx,
+        pixels: new_pixels,
+    };
+    editor.selection = Some(new_sel.clone());
+
+    let affected = (lifted.len() + dest_writes.len()) as u64;
+    Ok((
+        Patch::compound(inv_pp, MetaPatch::selection(old_sel)),
+        Patch::compound(dir_pp, MetaPatch::selection(Some(new_sel))),
+        affected,
+    ))
+}
+
+// ─── ScaleSelection ────────────────────────────────────────────────────────
+
+/// Nearest-neighbour resample the active selection's bbox content into a `width`×`height` rect at `origin`.
+pub fn apply_scale_selection(
+    doc: &mut Document,
+    editor: &mut EditorState,
+    origin: Coord,
+    width: u32,
+    height: u32,
+) -> Result<(Patch, Patch, u64), CoreError> {
+    if width == 0 || height == 0 {
+        return Err(CoreError::InvalidParams(
+            "scale_selection: width and height must be non-zero".into(),
+        ));
+    }
+
+    let sel = editor
+        .selection
+        .as_ref()
+        .ok_or_else(|| CoreError::InvalidParams("no active selection to transform".into()))?
+        .clone();
+
+    validate::validate_layer_unlocked(sel.layer_idx, doc)?;
+
+    let layer_idx = sel.layer_idx;
+    let frame_idx = doc.active_frame;
+    let (w, h) = (doc.width, doc.height);
+
+    let (x_min, y_min, x_max, y_max) = sel
+        .bounds()
+        .ok_or_else(|| CoreError::InvalidParams("selection is empty".into()))?;
+    let bbox_w = (x_max - x_min + 1) as u64;
+    let bbox_h = (y_max - y_min + 1) as u64;
+
+    // Lift (src, color) for every selected pixel (all already in bounds).
+    let lifted: Vec<(u32, u32, [u8; 4])> = sel
+        .pixels
+        .iter()
+        .map(|&(x, y)| (x, y, read_pixel_at_linked(doc, layer_idx, frame_idx, x, y)))
+        .collect();
+
+    // Build a color lookup map for O(1) source-color access.
+    let mut color_map: std::collections::HashMap<(u32, u32), [u8; 4]> =
+        std::collections::HashMap::new();
+    for &(x, y, raw) in &lifted {
+        color_map.insert((x, y), raw);
+    }
+
+    // Backward-map nearest-neighbour: for each dest pixel find its source.
+    let mut dest_writes: Vec<(u32, u32, [u8; 4])> = Vec::new();
+    let mut new_pixels: BTreeSet<(u32, u32)> = BTreeSet::new();
+    for dy in 0..height {
+        for dx in 0..width {
+            let src_rx = (dx as u64 * bbox_w / width as u64) as u32;
+            let src_ry = (dy as u64 * bbox_h / height as u64) as u32;
+            let sx = x_min + src_rx;
+            let sy = y_min + src_ry;
+            if sel.pixels.contains(&(sx, sy)) {
+                let dest_x64 = origin.x as u64 + dx as u64;
+                let dest_y64 = origin.y as u64 + dy as u64;
+                if dest_x64 < w as u64 && dest_y64 < h as u64 {
+                    let raw = color_map[&(sx, sy)];
+                    let dest_x = dest_x64 as u32;
+                    let dest_y = dest_y64 as u32;
+                    dest_writes.push((dest_x, dest_y, raw));
+                    new_pixels.insert((dest_x, dest_y));
+                }
+            }
+        }
+    }
+
+    // Old values at destination positions (for the inverse patch).
+    let old_dest_values: Vec<(u32, u32, [u8; 4])> = dest_writes
+        .iter()
+        .map(|&(x, y, _)| (x, y, read_pixel_at_linked(doc, layer_idx, frame_idx, x, y)))
+        .collect();
+
+    // Apply: erase sources, then write destinations.
+    {
+        let buf = get_cel_buffer_linked(doc, frame_idx, layer_idx)?;
+        for &(x, y, _) in &lifted {
+            buf.set(x, y, [0u8; 4]);
+        }
+        for &(x, y, raw) in &dest_writes {
+            buf.set(x, y, raw);
+        }
+    }
+
+    // Pixel patches: direct erases sources & writes dests; inverse restores both.
+    let mut dir_pixels: Vec<(u32, u32, [u8; 4])> = Vec::new();
+    let mut inv_pixels: Vec<(u32, u32, [u8; 4])> = Vec::new();
+    for &(sx, sy, old_src) in &lifted {
+        dir_pixels.push((sx, sy, [0u8; 4]));
+        inv_pixels.push((sx, sy, old_src));
+    }
+    for (&(dx2, dy2, new_color), &(_, _, old_dst)) in
+        dest_writes.iter().zip(old_dest_values.iter())
     {
         dir_pixels.push((dx2, dy2, new_color));
         inv_pixels.push((dx2, dy2, old_dst));
@@ -678,4 +918,175 @@ mod tests {
         apply_history_patch(&mut doc, &mut editor, &inv).unwrap();
         assert_eq!(doc.cels[0].buffer.get(2, 2), Some([1, 2, 3, 255]));
     }
+    // TC-SEL-16: TransformSelection flip_h moves pixel correctly.
+    #[test]
+    fn transform_selection_flip_h_moves_pixel() {
+        let mut doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        // Paint pixel at (1,1).
+        paint(&mut doc, 1, 1, 255, 0, 0);
+        // Select region (1,1)-(3,1): W=3, H=1.
+        apply_select_region(
+            &doc,
+            &mut editor,
+            None,
+            Coord { x: 1, y: 1 },
+            Coord { x: 3, y: 1 },
+        )
+        .unwrap();
+        // FlipH: (1,1)→(3,1), (2,1)→(2,1), (3,1)→(1,1).
+        apply_transform_selection(&mut doc, &mut editor, TransformOp::FlipH).unwrap();
+        // Source pixel moved from (1,1) to (3,1).
+        assert_eq!(doc.cels[0].buffer.get(3, 1), Some([255, 0, 0, 255]), "dest written");
+        // (1,1) cleared (held transparent from original (3,1)).
+        assert_eq!(doc.cels[0].buffer.get(1, 1), None, "source cleared");
+        // Selection bounds unchanged (symmetric flip).
+        let sel = editor.selection.as_ref().unwrap();
+        assert_eq!(sel.bounds(), Some((1, 1, 3, 1)));
+    }
+
+    // TC-SEL-17: TransformSelection rotate_cw gives correct footprint.
+    #[test]
+    fn transform_selection_rotate_cw_swaps_footprint() {
+        let mut doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        // Paint a 2×1 horizontal pair at (1,1) and (2,1).
+        paint(&mut doc, 1, 1, 10, 20, 30);
+        paint(&mut doc, 2, 1, 40, 50, 60);
+        // Select region (1,1)-(2,1): W=2, H=1.
+        apply_select_region(
+            &doc,
+            &mut editor,
+            None,
+            Coord { x: 1, y: 1 },
+            Coord { x: 2, y: 1 },
+        )
+        .unwrap();
+        // RotateCw: (1,1)→(1,1), (2,1)→(1,2); new bbox is 1×2.
+        apply_transform_selection(&mut doc, &mut editor, TransformOp::RotateCw).unwrap();
+        // (2,1) erased.
+        assert_eq!(doc.cels[0].buffer.get(2, 1), None, "source erased");
+        // (1,2) written with color from (2,1).
+        assert_eq!(doc.cels[0].buffer.get(1, 2), Some([40, 50, 60, 255]), "rotated dest");
+        // New selection bbox is 1 wide, 2 tall.
+        let sel = editor.selection.as_ref().unwrap();
+        assert_eq!(sel.bounds(), Some((1, 1, 1, 2)));
+    }
+
+    // TC-SEL-18: TransformSelection undo restores pixels and selection.
+    #[test]
+    fn transform_selection_invertible() {
+        let mut doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        paint(&mut doc, 1, 1, 255, 0, 0);
+        apply_select_region(
+            &doc,
+            &mut editor,
+            None,
+            Coord { x: 1, y: 1 },
+            Coord { x: 3, y: 1 },
+        )
+        .unwrap();
+        let (inv, _, _) =
+            apply_transform_selection(&mut doc, &mut editor, TransformOp::FlipH).unwrap();
+        apply_history_patch(&mut doc, &mut editor, &inv).unwrap();
+        // Original pixel restored at (1,1).
+        assert_eq!(doc.cels[0].buffer.get(1, 1), Some([255, 0, 0, 255]));
+        // Destination cleared.
+        assert_eq!(doc.cels[0].buffer.get(3, 1), None);
+        // Selection restored to original.
+        assert_eq!(
+            editor.selection.as_ref().unwrap().bounds(),
+            Some((1, 1, 3, 1))
+        );
+    }
+
+    // TC-SEL-19: TransformSelection without selection → error.
+    #[test]
+    fn transform_selection_no_selection_errors() {
+        let mut doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        assert!(matches!(
+            apply_transform_selection(&mut doc, &mut editor, TransformOp::FlipH),
+            Err(CoreError::InvalidParams(_))
+        ));
+    }
+
+    // TC-SEL-20: ScaleSelection doubles a 1×1 region to 2×2.
+    #[test]
+    fn scale_selection_doubles_region() {
+        let mut doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        paint(&mut doc, 2, 2, 7, 8, 9);
+        // Select 1×1 at (2,2).
+        apply_select_region(
+            &doc,
+            &mut editor,
+            None,
+            Coord { x: 2, y: 2 },
+            Coord { x: 2, y: 2 },
+        )
+        .unwrap();
+        // Scale to origin (2,2) width 2 height 2 → 4 pixels.
+        apply_scale_selection(&mut doc, &mut editor, Coord { x: 2, y: 2 }, 2, 2).unwrap();
+        let color = Some([7, 8, 9, 255]);
+        assert_eq!(doc.cels[0].buffer.get(2, 2), color, "(2,2)");
+        assert_eq!(doc.cels[0].buffer.get(3, 2), color, "(3,2)");
+        assert_eq!(doc.cels[0].buffer.get(2, 3), color, "(2,3)");
+        assert_eq!(doc.cels[0].buffer.get(3, 3), color, "(3,3)");
+        // New selection has 4 pixels.
+        let sel = editor.selection.as_ref().unwrap();
+        assert_eq!(sel.pixels.len(), 4);
+    }
+
+    // TC-SEL-21: ScaleSelection undo restores original.
+    #[test]
+    fn scale_selection_invertible() {
+        let mut doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        paint(&mut doc, 2, 2, 11, 22, 33);
+        apply_select_region(
+            &doc,
+            &mut editor,
+            None,
+            Coord { x: 2, y: 2 },
+            Coord { x: 2, y: 2 },
+        )
+        .unwrap();
+        let (inv, _, _) =
+            apply_scale_selection(&mut doc, &mut editor, Coord { x: 2, y: 2 }, 2, 2).unwrap();
+        apply_history_patch(&mut doc, &mut editor, &inv).unwrap();
+        // Original pixel restored at (2,2).
+        assert_eq!(doc.cels[0].buffer.get(2, 2), Some([11, 22, 33, 255]));
+        // Scaled destinations cleared.
+        assert_eq!(doc.cels[0].buffer.get(3, 2), None);
+        assert_eq!(doc.cels[0].buffer.get(2, 3), None);
+        assert_eq!(doc.cels[0].buffer.get(3, 3), None);
+        // Selection restored to 1 pixel at (2,2).
+        assert_eq!(
+            editor.selection.as_ref().unwrap().bounds(),
+            Some((2, 2, 2, 2))
+        );
+    }
+
+    // TC-SEL-22: ScaleSelection with zero dimension → error.
+    #[test]
+    fn scale_selection_zero_dim_errors() {
+        let mut doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        paint(&mut doc, 0, 0, 1, 2, 3);
+        apply_select_region(
+            &doc,
+            &mut editor,
+            None,
+            Coord { x: 0, y: 0 },
+            Coord { x: 0, y: 0 },
+        )
+        .unwrap();
+        assert!(matches!(
+            apply_scale_selection(&mut doc, &mut editor, Coord { x: 0, y: 0 }, 0, 1),
+            Err(CoreError::InvalidParams(_))
+        ));
+    }
+
 }

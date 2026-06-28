@@ -31,6 +31,19 @@
   const showWand = $derived(SHOWS_WAND.has(activeTool));
   const hasAny = $derived(showBrush || showFill || showWand);
 
+  const DEFAULT_PATTERN_SPACING = 2;
+  const DEFAULT_PATTERN_THICKNESS = 1;
+  const patternSpacing = $derived(settings.patternSpacing ?? DEFAULT_PATTERN_SPACING);
+  const patternThickness = $derived(settings.patternThickness ?? DEFAULT_PATTERN_THICKNESS);
+  const showPatternControls = $derived(showBrush && (settings.pattern ?? null) !== null);
+  // Checkerboard is block-based and ignores band thickness.
+  const showThickness = $derived(settings.pattern !== 'checkerboard');
+  // True once spacing/thickness diverge from defaults (thickness ignored for checkerboard).
+  const patternDirty = $derived(
+    patternSpacing !== DEFAULT_PATTERN_SPACING ||
+      (showThickness && patternThickness !== DEFAULT_PATTERN_THICKNESS),
+  );
+
   function update(patch: Partial<BrushSettings>): void {
     onSettingsChange({ ...settings, ...patch });
   }
@@ -49,6 +62,19 @@
 
   function onInvertChange(e: Event): void {
     update({ invert: (e.target as HTMLInputElement).checked });
+  }
+
+  function onSpacingInput(e: Event): void {
+    const spacing = parseInt((e.target as HTMLInputElement).value, 10);
+    update({ patternSpacing: spacing, patternThickness: Math.min(settings.patternThickness ?? 1, spacing) });
+  }
+
+  function onThicknessInput(e: Event): void {
+    update({ patternThickness: parseInt((e.target as HTMLInputElement).value, 10) });
+  }
+
+  function resetPattern(): void {
+    update({ patternSpacing: DEFAULT_PATTERN_SPACING, patternThickness: DEFAULT_PATTERN_THICKNESS });
   }
 
   function onFillChange(e: Event): void {
@@ -110,6 +136,54 @@
           {/each}
         </div>
       </div>
+
+      {#if showPatternControls}
+        <label class="field stacked">
+          <span class="field-row">
+            <span class="field-label">Spacing</span>
+            <output class="field-value" aria-live="polite">{patternSpacing}px</output>
+          </span>
+          <input
+            type="range"
+            min="1"
+            max="16"
+            step="1"
+            value={patternSpacing}
+            oninput={onSpacingInput}
+            aria-label="Pattern spacing"
+            aria-valuemin={1}
+            aria-valuemax={16}
+            aria-valuenow={patternSpacing}
+          />
+        </label>
+
+        {#if showThickness}
+          <label class="field stacked">
+            <span class="field-row">
+              <span class="field-label">Thickness</span>
+              <output class="field-value" aria-live="polite">{patternThickness}px</output>
+            </span>
+            <input
+              type="range"
+              min="1"
+              max={patternSpacing}
+              step="1"
+              value={patternThickness}
+              oninput={onThicknessInput}
+              aria-label="Pattern thickness"
+              aria-valuemin={1}
+              aria-valuemax={patternSpacing}
+              aria-valuenow={patternThickness}
+            />
+          </label>
+        {/if}
+
+        {#if patternDirty}
+          <button type="button" class="reset-btn" onclick={resetPattern}>
+            Reset to default
+          </button>
+        {/if}
+      {/if}
 
       <label class="field checkbox">
         <input
@@ -304,6 +378,30 @@
     height: 20px;
   }
   .pattern-icon :global(svg) { display: block; }
+
+  .reset-btn {
+    align-self: flex-start;
+    padding: 2px 8px;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--label-fg, #9a9aa2);
+    background: var(--toolbar-hover, #31313a);
+    border: 1px solid var(--toolbar-hover-border, #45454e);
+    border-radius: 4px;
+    cursor: pointer;
+    transition: background 0.1s, border-color 0.1s, color 0.1s;
+  }
+
+  .reset-btn:hover {
+    color: var(--text, #d2d2d7);
+    border-color: var(--accent, #5293d6);
+  }
+
+  .reset-btn:focus-visible {
+    outline: 2px solid var(--focus-ring, #5b9dd9);
+    outline-offset: 1px;
+  }
 
   input[type='checkbox'] {
     width: 14px;
