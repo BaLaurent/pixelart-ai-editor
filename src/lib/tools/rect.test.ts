@@ -29,7 +29,7 @@ describe('RectTool (outline)', () => {
   let rect: RectTool;
 
   beforeEach(() => {
-    rect = new RectTool(false);
+    rect = new RectTool();
   });
 
   it('emits draw_rect with exact from/to (M-03 determinism)', () => {
@@ -57,12 +57,13 @@ describe('RectTool (filled)', () => {
   let rect: RectTool;
 
   beforeEach(() => {
-    rect = new RectTool(true);
+    rect = new RectTool();
   });
 
   it('filled=true for solid rect', () => {
-    rect.onPointerDown(ptr(0, 0), ctx());
-    const cmds = rect.onPointerUp(ptr(5, 5), ctx());
+    const fctx = ctx({ brush: { size: 1, dithering: false, pattern: null, invert: false, filled: true } });
+    rect.onPointerDown(ptr(0, 0), fctx);
+    const cmds = rect.onPointerUp(ptr(5, 5), fctx);
     expect(cmds[0].type).toBe('draw_rect');
     if (cmds[0].type === 'draw_rect') expect(cmds[0].filled).toBe(true);
   });

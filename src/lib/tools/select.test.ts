@@ -104,10 +104,28 @@ describe('SelectTool — lasso mode', () => {
 });
 
 describe('SelectTool — magic wand', () => {
-  it('reports a seed on click with no live preview', () => {
+  it('reports a seed on click with replace combine and no live preview', () => {
     const sel = new SelectTool('magic_wand');
     expect(sel.onPointerDown(ptr(4, 4), ctx())).toEqual([]);
     expect(sel.getSelectionPreview()).toBeNull();
-    expect(sel.takeSelectionResult()).toEqual({ mode: 'wand', seed: { x: 4, y: 4 } });
+    expect(sel.takeSelectionResult()).toEqual({ mode: 'wand', seed: { x: 4, y: 4 }, combine: 'replace' });
+  });
+
+  it('shift reports an additive combine', () => {
+    const sel = new SelectTool('magic_wand');
+    sel.onPointerDown({ clientX: 16, clientY: 16, buttons: 1, shiftKey: true }, ctx());
+    expect(sel.takeSelectionResult()).toEqual({ mode: 'wand', seed: { x: 4, y: 4 }, combine: 'add' });
+  });
+
+  it('ctrl reports a subtractive combine', () => {
+    const sel = new SelectTool('magic_wand');
+    sel.onPointerDown({ clientX: 16, clientY: 16, buttons: 1, ctrlKey: true }, ctx());
+    expect(sel.takeSelectionResult()).toEqual({ mode: 'wand', seed: { x: 4, y: 4 }, combine: 'subtract' });
+  });
+
+  it('shift takes priority over ctrl when both are held', () => {
+    const sel = new SelectTool('magic_wand');
+    sel.onPointerDown({ clientX: 16, clientY: 16, buttons: 1, shiftKey: true, ctrlKey: true }, ctx());
+    expect(sel.takeSelectionResult()).toEqual({ mode: 'wand', seed: { x: 4, y: 4 }, combine: 'add' });
   });
 });

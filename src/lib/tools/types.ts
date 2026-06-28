@@ -28,12 +28,24 @@ export interface BrushSettings {
   pattern: BrushPattern | null;
   /** When true, the pattern mask is inverted (paints the cells it would otherwise skip). */
   invert: boolean;
+  /** Shape tools (rect/ellipse): outline (false) vs solid fill. Default false. */
+  filled?: boolean;
+  /** Magic wand: max per-channel RGBA distance for a color match. 0 = exact. Default 0. */
+  tolerance?: number;
+  /** Magic wand: restrict to the contiguous region (true) vs all matching pixels on the layer (false). Default true. */
+  contiguous?: boolean;
+  /** Magic wand: when flooding contiguously, also follow diagonal (corner) contact (8-connectivity). Default false. */
+  contact?: boolean;
 }
 
 export interface PointerEventData {
   clientX: number;
   clientY: number;
   buttons: number;
+  /** Shift held — select tools use it to add to the current selection. */
+  shiftKey?: boolean;
+  /** Ctrl held — select tools use it to subtract from the current selection. */
+  ctrlKey?: boolean;
 }
 
 /**

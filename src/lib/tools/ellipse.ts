@@ -18,18 +18,12 @@ function toEllipseParams(from: Coord, to: Coord): { center: Coord; rx: number; r
  * Ellipse shape tool.
  *
  * Drag defines a bounding rectangle; center and radii are derived from it.
- * `filled` selects outline vs. solid fill.
+ * `ctx.brush.filled` selects outline vs. solid fill.
  * Commits draw_ellipse on pointer up.
  *
  * The derived center/rx/ry are passed unchanged to the backend (M-03 determinism).
  */
 export class EllipseTool implements ToolHandler {
-  readonly #filled: boolean;
-
-  constructor(filled = false) {
-    this.#filled = filled;
-  }
-
   #from: Coord | null = null;
   #preview: ShapePreview | null = null;
 
@@ -38,7 +32,7 @@ export class EllipseTool implements ToolHandler {
     if (!at) return [];
     this.#from = at;
     const { center, rx, ry } = toEllipseParams(at, at);
-    this.#preview = { kind: 'ellipse', center, rx, ry, color: ctx.color, filled: this.#filled };
+    this.#preview = { kind: 'ellipse', center, rx, ry, color: ctx.color, filled: ctx.brush.filled ?? false };
     return [];
   }
 
@@ -47,7 +41,7 @@ export class EllipseTool implements ToolHandler {
     const at = mapPointerToCoord(ev.clientX, ev.clientY, ctx.view);
     if (!at) return [];
     const { center, rx, ry } = toEllipseParams(this.#from, at);
-    this.#preview = { kind: 'ellipse', center, rx, ry, color: ctx.color, filled: this.#filled };
+    this.#preview = { kind: 'ellipse', center, rx, ry, color: ctx.color, filled: ctx.brush.filled ?? false };
     return [];
   }
 
@@ -66,7 +60,7 @@ export class EllipseTool implements ToolHandler {
       rx,
       ry,
       color: ctx.color,
-      filled: this.#filled,
+      filled: ctx.brush.filled ?? false,
     }];
   }
 

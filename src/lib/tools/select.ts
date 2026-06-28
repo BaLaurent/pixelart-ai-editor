@@ -4,11 +4,14 @@ import { mapPointerToCoord } from './viewMapping.js';
 
 export type SelectMode = 'rect' | 'lasso' | 'magic_wand';
 
+/** How a magic-wand gesture composes with the current selection. */
+export type SelectCombine = 'replace' | 'add' | 'subtract';
+
 /** Completed select-gesture geometry; the shell turns it into a pixel mask. */
 export type SelectGesture =
   | { mode: 'rect'; from: Coord; to: Coord }
   | { mode: 'lasso'; path: Coord[] }
-  | { mode: 'wand'; seed: Coord }
+  | { mode: 'wand'; seed: Coord; combine: SelectCombine }
   | { mode: 'clear' };
 
 /**
@@ -48,7 +51,8 @@ export class SelectTool implements ToolHandler {
       return [];
     }
     if (this.#mode === 'magic_wand') {
-      this.#result = { mode: 'wand', seed: at };
+      const combine: SelectCombine = ev.shiftKey ? 'add' : ev.ctrlKey ? 'subtract' : 'replace';
+      this.#result = { mode: 'wand', seed: at, combine };
       return [];
     }
     this.#from = at;

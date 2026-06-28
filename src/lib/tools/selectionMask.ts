@@ -65,23 +65,52 @@ export function lassoMask(path: Coord[], w: number, h: number): Coord[] {
 }
 
 /**
- * Contiguous region of identical colour reachable from `seed` (4-connectivity).
- * `colorAt` returns a comparable packed colour for a canvas pixel.
+ * Region of matching colour selected from `seed`.
+ *
+ * `colorAt` returns a packed RGBA colour for a canvas pixel. By default the
+ * selection is the contiguous region of identical colour reachable from `seed`
+ * (4-connectivity). `opts.tolerance` widens the match to colours within a
+ * per-channel max distance; `opts.contact` extends the flood to diagonal
+ * (corner) neighbours (8-connectivity); `opts.contiguous === false` selects
+ * every matching pixel on the layer instead of flood-filling from the seed.
  */
 export function wandMask(
   seed: Coord,
   colorAt: (x: number, y: number) => number,
   w: number,
   h: number,
+  opts?: { tolerance?: number; contiguous?: boolean; contact?: boolean },
 ): Coord[] {
   if (seed.x < 0 || seed.y < 0 || seed.x >= w || seed.y >= h) return [];
   const target = colorAt(seed.x, seed.y);
+  const tolerance = opts?.tolerance ?? 0;
+  const contiguous = opts?.contiguous !== false;
+
+  const matches = (c: number): boolean => {
+    if (!tolerance) return c === target;
+    const dr = Math.abs(((c >>> 24) & 0xff) - ((target >>> 24) & 0xff));
+    const dg = Math.abs(((c >>> 16) & 0xff) - ((target >>> 16) & 0xff));
+    const db = Math.abs(((c >>> 8) & 0xff) - ((target >>> 8) & 0xff));
+    const da = Math.abs((c & 0xff) - (target & 0xff));
+    return Math.max(dr, dg, db, da) <= tolerance;
+  };
+
   const out: Coord[] = [];
+
+  if (!contiguous) {
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (matches(colorAt(x, y))) out.push({ x, y });
+      }
+    }
+    return out;
+  }
+
   const seen = new Set<string>([`${seed.x},${seed.y}`]);
   const stack: Coord[] = [seed];
   while (stack.length > 0) {
     const p = stack.pop() as Coord;
-    if (colorAt(p.x, p.y) !== target) continue;
+    if (!matches(colorAt(p.x, p.y))) continue;
     out.push(p);
     const neighbors: Coord[] = [
       { x: p.x + 1, y: p.y },
@@ -89,6 +118,14 @@ export function wandMask(
       { x: p.x, y: p.y + 1 },
       { x: p.x, y: p.y - 1 },
     ];
+    if (opts?.contact) {
+      neighbors.push(
+        { x: p.x + 1, y: p.y + 1 },
+        { x: p.x + 1, y: p.y - 1 },
+        { x: p.x - 1, y: p.y + 1 },
+        { x: p.x - 1, y: p.y - 1 },
+      );
+    }
     for (const nb of neighbors) {
       if (nb.x < 0 || nb.y < 0 || nb.x >= w || nb.y >= h) continue;
       const k = `${nb.x},${nb.y}`;
@@ -98,4 +135,18 @@ export function wandMask(
     }
   }
   return out;
+}
+
+/** Union of two pixel masks, deduplicated by coordinate. */
+export function unionMasks(a: Coord[], b: Coord[]): Coord[] {
+  const keyed = new Map<string, Coord>();
+  for (const p of a) keyed.set(`${p.x},${p.y}`, p);
+  for (const p of b) keyed.set(`${p.x},${p.y}`, p);
+  return [...keyed.values()];
+}
+
+/** Pixels of `a` with every pixel of `b` removed. */
+export function subtractMasks(a: Coord[], b: Coord[]): Coord[] {
+  const remove = new Set(b.map((p) => `${p.x},${p.y}`));
+  return a.filter((p) => !remove.has(`${p.x},${p.y}`));
 }

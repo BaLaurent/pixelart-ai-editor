@@ -57,7 +57,7 @@
   import { mapPointerToCoord, mapPointerToCanvas } from '$lib/tools/viewMapping.js';
   import { getBrushPixels } from '$lib/tools/brushShape.js';
   import { rasterizeShapePreview } from '$lib/tools/rasterizeShape.js';
-  import { rectMask, lassoMask, wandMask } from '$lib/tools/selectionMask.js';
+  import { rectMask, lassoMask, wandMask, unionMasks, subtractMasks } from '$lib/tools/selectionMask.js';
   import { parseColor, parseIndexedColor, indexToHexColor } from '$lib/color/convert.js';
 
   // --- Contract / types ------------------------------------------------------
@@ -407,7 +407,7 @@
       handleMoveDown(e);
       return;
     }
-    const cmds = toolHandlers[view.activeTool].onPointerDown({ clientX: e.clientX, clientY: e.clientY, buttons: e.buttons }, toolCtx());
+    const cmds = toolHandlers[view.activeTool].onPointerDown({ clientX: e.clientX, clientY: e.clientY, buttons: e.buttons, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey }, toolCtx());
     updateLiveStroke();
     updateSelectionPreview();
     handleSelectionResult();
@@ -531,7 +531,12 @@
       mask = lassoMask(res.path, w, h);
       cmd = { type: 'select_mask', layer, pixels: mask };
     } else {
-      mask = wandMask(res.seed, colorAt, w, h);
+      const hit = wandMask(res.seed, colorAt, w, h, { tolerance: view.brush.tolerance ?? 0, contiguous: view.brush.contiguous ?? true, contact: view.brush.contact ?? false });
+      const base = selection.active ? selection.mask : [];
+      mask =
+        res.combine === 'add' ? unionMasks(base, hit)
+        : res.combine === 'subtract' ? subtractMasks(base, hit)
+        : hit;
       cmd = { type: 'select_mask', layer, pixels: mask };
     }
     if (mask.length === 0) {
@@ -1146,7 +1151,7 @@
   <!-- Left: tool sidebar -->
   <aside class="sidebar-left" data-testid="sidebar-left">
     <Toolbar activeTool={view.activeTool} onToolChange={(t) => { view.activeTool = t; }} />
-    <BrushSettings settings={view.brush} onSettingsChange={(s) => { view.brush = s; }} />
+    <BrushSettings activeTool={view.activeTool} settings={view.brush} onSettingsChange={(s) => { view.brush = s; }} />
   </aside>
 
   <!-- Centre: canvas -->

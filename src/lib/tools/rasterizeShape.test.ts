@@ -108,7 +108,7 @@ function recordingCtx() {
 
 describe('shape preview pipeline (tool \u2192 rasterise \u2192 overlay)', () => {
   it('paints a live ellipse outline onto the overlay during a drag', () => {
-    const tool = new EllipseTool(false);
+    const tool = new EllipseTool();
     const c = ctx16();
     // Drag (4,5)\u2192(10,9): centre (7,7), rx 3, ry 2 (axis-aligned bounding box).
     tool.onPointerDown({ clientX: 4, clientY: 5, buttons: 1 }, c);

@@ -29,7 +29,7 @@ describe('EllipseTool', () => {
   let ellipse: EllipseTool;
 
   beforeEach(() => {
-    ellipse = new EllipseTool(false);
+    ellipse = new EllipseTool();
   });
 
   it('emits draw_ellipse on pointer up', () => {
@@ -56,10 +56,11 @@ describe('EllipseTool', () => {
     if (cmds[0].type === 'draw_ellipse') expect(cmds[0].filled).toBe(false);
   });
 
-  it('filled=true when constructed with filled=true', () => {
-    const filled = new EllipseTool(true);
-    filled.onPointerDown(ptr(0, 0), ctx());
-    const cmds = filled.onPointerUp(ptr(8, 8), ctx());
+  it('filled=true when ctx.brush.filled is true', () => {
+    const filled = new EllipseTool();
+    const fctx = ctx({ brush: { size: 1, dithering: false, pattern: null, invert: false, filled: true } });
+    filled.onPointerDown(ptr(0, 0), fctx);
+    const cmds = filled.onPointerUp(ptr(8, 8), fctx);
     if (cmds[0].type === 'draw_ellipse') expect(cmds[0].filled).toBe(true);
   });
 

@@ -5,17 +5,11 @@ import { mapPointerToCoord } from './viewMapping.js';
 /**
  * Rectangle shape tool.
  *
- * Drag to define the bounding rectangle. `filled` (constructor param) selects
- * outline vs. solid fill. Commits draw_rect on pointer up.
+ * Drag to define the bounding rectangle. `ctx.brush.filled` selects outline
+ * vs. solid fill. Commits draw_rect on pointer up.
  * Endpoints passed unchanged to backend (M-03 determinism contract).
  */
 export class RectTool implements ToolHandler {
-  readonly #filled: boolean;
-
-  constructor(filled = false) {
-    this.#filled = filled;
-  }
-
   #from: Coord | null = null;
   #preview: ShapePreview | null = null;
 
@@ -23,7 +17,7 @@ export class RectTool implements ToolHandler {
     const at = mapPointerToCoord(ev.clientX, ev.clientY, ctx.view);
     if (!at) return [];
     this.#from = at;
-    this.#preview = { kind: 'rect', from: at, to: at, color: ctx.color, filled: this.#filled };
+    this.#preview = { kind: 'rect', from: at, to: at, color: ctx.color, filled: ctx.brush.filled ?? false };
     return [];
   }
 
@@ -31,7 +25,7 @@ export class RectTool implements ToolHandler {
     if (!this.#from) return [];
     const at = mapPointerToCoord(ev.clientX, ev.clientY, ctx.view);
     if (!at) return [];
-    this.#preview = { kind: 'rect', from: this.#from, to: at, color: ctx.color, filled: this.#filled };
+    this.#preview = { kind: 'rect', from: this.#from, to: at, color: ctx.color, filled: ctx.brush.filled ?? false };
     return [];
   }
 
@@ -48,7 +42,7 @@ export class RectTool implements ToolHandler {
       from,
       to,
       color: ctx.color,
-      filled: this.#filled,
+      filled: ctx.brush.filled ?? false,
     }];
   }
 

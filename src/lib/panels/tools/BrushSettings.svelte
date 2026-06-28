@@ -1,13 +1,15 @@
 <script lang="ts">
   import type { BrushSettings, BrushPattern } from '$lib/tools/types.js';
+  import type { ToolName } from '$lib/tools/registry.js';
   import { PATTERN_ICONS } from './patternIcons.js';
 
   interface Props {
+    activeTool: ToolName;
     settings: BrushSettings;
     onSettingsChange: (s: BrushSettings) => void;
   }
 
-  const { settings, onSettingsChange }: Props = $props();
+  const { activeTool, settings, onSettingsChange }: Props = $props();
 
   const PATTERNS: Array<{ value: BrushPattern | null; label: string; icon: string }> = [
     { value: null,           label: 'Solid',        icon: PATTERN_ICONS.solid },
@@ -18,6 +20,16 @@
     { value: 'diagonal_down', label: 'Diagonal ↘',  icon: PATTERN_ICONS.diagonal_down },
     { value: 'diagonal_up',   label: 'Diagonal ↗',  icon: PATTERN_ICONS.diagonal_up },
   ];
+
+  // Which option groups each tool exposes. Tools absent from every group show the empty state.
+  const SHOWS_BRUSH = new Set<ToolName>(['pencil', 'eraser']);
+  const SHOWS_FILL  = new Set<ToolName>(['rect', 'ellipse']);
+  const SHOWS_WAND  = new Set<ToolName>(['select_wand']);
+
+  const showBrush = $derived(SHOWS_BRUSH.has(activeTool));
+  const showFill = $derived(SHOWS_FILL.has(activeTool));
+  const showWand = $derived(SHOWS_WAND.has(activeTool));
+  const hasAny = $derived(showBrush || showFill || showWand);
 
   function update(patch: Partial<BrushSettings>): void {
     onSettingsChange({ ...settings, ...patch });
@@ -38,69 +50,145 @@
   function onInvertChange(e: Event): void {
     update({ invert: (e.target as HTMLInputElement).checked });
   }
+
+  function onFillChange(e: Event): void {
+    update({ filled: (e.target as HTMLInputElement).checked });
+  }
+
+  function onToleranceInput(e: Event): void {
+    update({ tolerance: parseInt((e.target as HTMLInputElement).value, 10) });
+  }
+
+  function onContiguousChange(e: Event): void {
+    update({ contiguous: (e.target as HTMLInputElement).checked });
+  }
+
+  function onContactChange(e: Event): void {
+    update({ contact: (e.target as HTMLInputElement).checked });
+  }
 </script>
 
 <section class="brush-settings" aria-label="Tool options">
   <div class="opt-head">Tool Options</div>
 
   <div class="opt-body">
-    <label class="field stacked">
-      <span class="field-row">
-        <span class="field-label">Size</span>
-        <output class="field-value" aria-live="polite">{settings.size}px</output>
-      </span>
-      <input
-        type="range"
-        min="1"
-        max="64"
-        step="1"
-        value={settings.size}
-        oninput={onSizeInput}
-        aria-label="Brush size"
-        aria-valuemin={1}
-        aria-valuemax={64}
-        aria-valuenow={settings.size}
-      />
-    </label>
+    {#if showBrush}
+      <label class="field stacked">
+        <span class="field-row">
+          <span class="field-label">Size</span>
+          <output class="field-value" aria-live="polite">{settings.size}px</output>
+        </span>
+        <input
+          type="range"
+          min="1"
+          max="64"
+          step="1"
+          value={settings.size}
+          oninput={onSizeInput}
+          aria-label="Brush size"
+          aria-valuemin={1}
+          aria-valuemax={64}
+          aria-valuenow={settings.size}
+        />
+      </label>
 
-    <div class="field stacked">
-      <span class="field-label">Pattern</span>
-      <div class="pattern-grid" role="group" aria-label="Brush pattern">
-        {#each PATTERNS as p}
-          <button
-            type="button"
-            class="pattern-btn"
-            class:active={(settings.pattern ?? null) === p.value}
-            aria-pressed={(settings.pattern ?? null) === p.value}
-            aria-label={p.label}
-            title={p.label}
-            onclick={() => selectPattern(p.value)}
-          >
-            <span class="pattern-icon" aria-hidden="true">{@html p.icon}</span>
-          </button>
-        {/each}
+      <div class="field stacked">
+        <span class="field-label">Pattern</span>
+        <div class="pattern-grid" role="group" aria-label="Brush pattern">
+          {#each PATTERNS as p}
+            <button
+              type="button"
+              class="pattern-btn"
+              class:active={(settings.pattern ?? null) === p.value}
+              aria-pressed={(settings.pattern ?? null) === p.value}
+              aria-label={p.label}
+              title={p.label}
+              onclick={() => selectPattern(p.value)}
+            >
+              <span class="pattern-icon" aria-hidden="true">{@html p.icon}</span>
+            </button>
+          {/each}
+        </div>
       </div>
-    </div>
 
-    <label class="field checkbox">
-      <input
-        type="checkbox"
-        checked={settings.dithering}
-        onchange={onDitheringChange}
-        aria-label="Enable dithering"
-      />
-      <span class="field-label">Dithering</span>
-    </label>
+      <label class="field checkbox">
+        <input
+          type="checkbox"
+          checked={settings.dithering}
+          onchange={onDitheringChange}
+          aria-label="Enable dithering"
+        />
+        <span class="field-label">Dithering</span>
+      </label>
 
-    <label class="field checkbox">
-      <input
-        type="checkbox"
-        checked={settings.invert}
-        onchange={onInvertChange}
-        aria-label="Invert pattern"
-      />
-      <span class="field-label">Invert pattern</span>
-    </label>
+      <label class="field checkbox">
+        <input
+          type="checkbox"
+          checked={settings.invert}
+          onchange={onInvertChange}
+          aria-label="Invert pattern"
+        />
+        <span class="field-label">Invert pattern</span>
+      </label>
+    {/if}
+
+    {#if showFill}
+      <label class="field checkbox">
+        <input
+          type="checkbox"
+          checked={settings.filled ?? false}
+          onchange={onFillChange}
+          aria-label="Fill shape"
+        />
+        <span class="field-label">Fill</span>
+      </label>
+    {/if}
+
+    {#if showWand}
+      <label class="field stacked">
+        <span class="field-row">
+          <span class="field-label">Tolerance</span>
+          <output class="field-value" aria-live="polite">{settings.tolerance ?? 0}</output>
+        </span>
+        <input
+          type="range"
+          min="0"
+          max="255"
+          step="1"
+          value={settings.tolerance ?? 0}
+          oninput={onToleranceInput}
+          aria-label="Wand tolerance"
+          aria-valuemin={0}
+          aria-valuemax={255}
+          aria-valuenow={settings.tolerance ?? 0}
+        />
+      </label>
+
+      <label class="field checkbox">
+        <input
+          type="checkbox"
+          checked={settings.contiguous ?? true}
+          onchange={onContiguousChange}
+          aria-label="Contiguous selection"
+        />
+        <span class="field-label">Contiguous</span>
+      </label>
+
+      <label class="field checkbox">
+        <input
+          type="checkbox"
+          checked={settings.contact ?? false}
+          onchange={onContactChange}
+          disabled={(settings.contiguous ?? true) === false}
+          aria-label="Diagonal contact selection"
+        />
+        <span class="field-label">Contact (diagonals)</span>
+      </label>
+    {/if}
+
+    {#if !hasAny}
+      <p class="opt-empty">No options for this tool</p>
+    {/if}
   </div>
 </section>
 
@@ -132,6 +220,13 @@
     flex-direction: column;
     gap: 10px;
     padding: 9px 8px;
+  }
+
+  .opt-empty {
+    margin: 0;
+    padding: 2px 0;
+    font-size: 11px;
+    color: var(--text-muted, #8a8a93);
   }
 
   .field { display: flex; gap: 6px; }
@@ -216,5 +311,10 @@
     accent-color: var(--accent, #5293d6);
     cursor: pointer;
     flex-shrink: 0;
+  }
+
+  input[type='checkbox']:disabled {
+    cursor: not-allowed;
+    opacity: 0.4;
   }
 </style>
