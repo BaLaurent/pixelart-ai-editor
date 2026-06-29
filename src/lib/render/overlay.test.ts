@@ -76,6 +76,7 @@ function recordingCtx() {
     setTransform: [] as number[][],
     clearRect: [] as number[][],
     fillRect: [] as number[][],
+    drawImage: [] as unknown[][],
   };
   const ctx = {
     fillStyle: '',
@@ -83,13 +84,15 @@ function recordingCtx() {
     setTransform: (...a: number[]) => calls.setTransform.push(a),
     clearRect: (...a: number[]) => calls.clearRect.push(a),
     fillRect: (...a: number[]) => calls.fillRect.push(a),
+    drawImage: (...a: unknown[]) => calls.drawImage.push(a),
   };
   return { ctx: ctx as unknown as CanvasRenderingContext2D, calls, ref: ctx };
 }
 
 describe('renderOverlay', () => {
-  it('fills the live stroke at the exact device pixel where paint will land', () => {
+  it('blits the live-stroke buffer scaled to the view', () => {
     const { ctx, calls, ref } = recordingCtx();
+    const buf = { __id: 'stroke' } as unknown as HTMLCanvasElement;
 
     // zoom 8, dpr 2 → cell = 16 device px; pan (10,5) CSS → (20,10) device.
     renderOverlay(ctx, {
@@ -99,7 +102,9 @@ describe('renderOverlay', () => {
       zoom: 8,
       panX: 10,
       panY: 5,
-      stroke: { pixels: [{ x: 3, y: 4 }], css: 'rgba(255, 0, 0, 1)', erase: false },
+      strokeBuffer: buf,
+      docW: 16,
+      docH: 16,
       footprint: null,
       crosshair: null,
       marquee: null,
@@ -109,43 +114,15 @@ describe('renderOverlay', () => {
       transformHandles: null,
     });
 
-    // Identity transform + full-backing clear (device space).
     expect(calls.setTransform[0]).toEqual([1, 0, 0, 1, 0, 0]);
     expect(calls.clearRect[0]).toEqual([0, 0, 200, 100]);
-    // device = doc*zoom*dpr + pan*dpr → x = 3*16+20 = 68, y = 4*16+10 = 74; span = 16.
-    expect(calls.fillRect[0]).toEqual([68, 74, 16, 16]);
-    // Crisp pixels + the actual foreground color.
+    // 9-arg drawImage: whole doc-space buffer → dest at pan*dpr, sized docW*cell.
+    // dx = devX(0) = 10*2 = 20 ; dy = devY(0) = 5*2 = 10 ; dw = dh = 16*16 = 256.
+    expect(calls.drawImage[0]).toEqual([buf, 0, 0, 16, 16, 20, 10, 256, 256]);
     expect(ref.imageSmoothingEnabled).toBe(false);
-    expect(ref.fillStyle).toBe('rgba(255, 0, 0, 1)');
   });
 
-  it('shows an eraser stroke as a marker, not the foreground color', () => {
-    const { ctx, calls, ref } = recordingCtx();
-
-    renderOverlay(ctx, {
-      width: 50,
-      height: 50,
-      dpr: 1,
-      zoom: 4,
-      panX: 0,
-      panY: 0,
-      stroke: { pixels: [{ x: 1, y: 2 }], css: 'rgba(0, 0, 0, 1)', erase: true },
-      footprint: null,
-      crosshair: null,
-      marquee: null,
-      lassoPath: null,
-      selectionMask: null,
-      coloredCells: null,
-      transformHandles: null,
-    });
-
-    // Position still tracks the footprint (cell = 4).
-    expect(calls.fillRect[0]).toEqual([4, 8, 4, 4]);
-    // Eraser must NOT paint the foreground color — it draws a distinct marker.
-    expect(ref.fillStyle).not.toBe('rgba(0, 0, 0, 1)');
-  });
-
-  it('clears the overlay when nothing is active', () => {
+  it('clears the overlay and blits nothing when no stroke is active', () => {
     const { ctx, calls } = recordingCtx();
 
     renderOverlay(ctx, {
@@ -155,7 +132,9 @@ describe('renderOverlay', () => {
       zoom: 4,
       panX: 0,
       panY: 0,
-      stroke: null,
+      strokeBuffer: null,
+      docW: 80,
+      docH: 60,
       footprint: null,
       crosshair: null,
       marquee: null,
@@ -166,6 +145,7 @@ describe('renderOverlay', () => {
     });
 
     expect(calls.clearRect[0]).toEqual([0, 0, 80, 60]);
+    expect(calls.drawImage).toHaveLength(0);
     expect(calls.fillRect).toHaveLength(0);
   });
 });
@@ -203,7 +183,9 @@ describe('renderOverlay selection marquee', () => {
     zoom: 4,
     panX: 0,
     panY: 0,
-    stroke: null,
+    strokeBuffer: null,
+    docW: 32,
+    docH: 32,
     footprint: null,
     crosshair: null,
     lassoPath: null,

@@ -26,6 +26,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke }));
 // ---- imports after mocks ---------------------------------------------------
 import { registerEventListeners } from './events.js';
 import { doc } from '$lib/store/document.svelte.js';
+import { pixelCache } from '$lib/store/pixelCache.svelte.js';
 import { selection } from '$lib/store/selection.svelte.js';
 import { governance } from '$lib/store/governance.svelte.js';
 import {
@@ -58,13 +59,19 @@ beforeEach(async () => {
   selection.active = false;
   selection.mask = [];
 
+  // Reset pixel cache
+  pixelCache.cels.clear();
+  pixelCache.pendingUpload = null;
+
   // Default invoke stubs
-  mockInvoke.mockImplementation(async (cmd: string) => {
+  mockInvoke.mockImplementation(async (cmd: string, args?: Record<string, number>) => {
     if (cmd === 'get_canvas_info') return { id: 'doc1', name: 'Test', width: 16, height: 16, color_mode: 'rgba', active_frame: 0, active_layer: 0, layer_count: 1, frame_count: 1, revision: 42 };
     if (cmd === 'get_layers') return [{ id: 'layer1', z_order: 0, name: 'Layer 0', opacity: 1, blend_mode: 'normal', visible: true, locked: false, group_id: null }];
     if (cmd === 'get_frames') return [{ id: 'f0', index: 0, duration_ms: 100 }];
     if (cmd === 'get_palette') return { id: 'pal1', name: 'Default', indexed: false, colors: [[0, 0, 0, 255]] };
     if (cmd === 'get_pixels') return new Array(16 * 16 * 4).fill(0);
+    if (cmd === 'get_cel_pixels') return new Uint8Array(16 * 16 * 4).buffer;
+    if (cmd === 'get_cel_pixels_rect') return new Uint8Array(args!.w * args!.h * 4).buffer;
     return undefined;
   });
 
@@ -91,9 +98,44 @@ describe('EVT_DOC_UPDATED', () => {
     expect(doc.frames).toHaveLength(1);
   });
 
-  it('sets doc.revision directly on a dirty-rect payload', async () => {
-    await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 99, dirty: { x: 0, y: 0, w: 1, h: 1 } } });
+  it('sets doc.revision on a real-rect payload', async () => {
+    // Full refresh first so doc.info + doc.layers exist for the targeted path.
+    await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 42 } });
+    await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 99, dirty: { layer: 0, frame: 0, rect: { x: 0, y: 0, w: 1, h: 1 } } } });
     expect(doc.revision).toBe(99);
+  });
+
+  it('a real-rect payload fetches only the changed rect — no full reload', async () => {
+    await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 42 } });
+    mockInvoke.mockClear();
+    await listeners[EVT_DOC_UPDATED]?.({
+      payload: { revision: 100, dirty: { layer: 0, frame: 0, rect: { x: 2, y: 3, w: 4, h: 5 } } },
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('get_cel_pixels_rect', { layer: 0, frame: 0, x: 2, y: 3, w: 4, h: 5 });
+    expect(mockInvoke).not.toHaveBeenCalledWith('get_canvas_info');
+    expect(mockInvoke).not.toHaveBeenCalledWith('get_layers');
+    expect(mockInvoke).not.toHaveBeenCalledWith('get_frames');
+    expect(mockInvoke).not.toHaveBeenCalledWith('get_cel_pixels', expect.anything());
+    expect(pixelCache.pendingUpload?.rect).toEqual({ x: 2, y: 3, w: 4, h: 5 });
+  });
+
+  it('a zero-rect (selection) payload only bumps revision — no fetch, no upload', async () => {
+    await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 42 } });
+    mockInvoke.mockClear();
+    pixelCache.pendingUpload = null;
+    await listeners[EVT_DOC_UPDATED]?.({
+      payload: { revision: 101, dirty: { layer: 0, frame: 0, rect: { x: 0, y: 0, w: 0, h: 0 } } },
+    });
+    expect(doc.revision).toBe(101);
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(pixelCache.pendingUpload).toBeNull();
+  });
+
+  it('an absent-dirty payload still triggers a full reload', async () => {
+    await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 42 } });
+    mockInvoke.mockClear();
+    await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 102 } });
+    expect(mockInvoke).toHaveBeenCalledWith('get_canvas_info');
   });
 
   it('clears selection when a new document is loaded (id changes)', async () => {

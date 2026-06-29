@@ -29,7 +29,7 @@ use uuid::Uuid;
 
 use crate::history::{HistoryEntry, HistoryStack, Patch, PixelPatch};
 use crate::ops::{anim, layers, palette, pixels, selection, shapes};
-use crate::queue::{Envelope, UpdateNotification};
+use crate::queue::{CelDirty, Envelope, UpdateNotification};
 use crate::state::EditorState;
 
 // ─── Public entry point ───────────────────────────────────────────────────
@@ -62,6 +62,9 @@ fn run_applier(
     for envelope in rx {
         match envelope {
             Envelope::Command(env) => {
+                // Classify the command before `env.cmd` is moved into the applier.
+                let undo_redo = matches!(env.cmd, Command::Undo | Command::Redo);
+                let cel_neutral = is_cel_neutral(&env.cmd);
                 let result = {
                     let mut guard = doc.write();
                     apply_command_inner(
@@ -75,9 +78,22 @@ fn run_applier(
                     )
                 };
                 if let Ok(receipt) = &result {
+                    let dirty = if undo_redo {
+                        // Undo/Redo: inverse-patch bbox not derived here — full reload.
+                        None
+                    } else if cel_neutral {
+                        // Selection/clipboard only — no pixel data changed.
+                        Some(CelDirty {
+                            layer: 0,
+                            frame: 0,
+                            rect: (0, 0, 0, 0),
+                        })
+                    } else {
+                        history.last_entry().and_then(patch_dirty)
+                    };
                     let _ = update_tx.send(UpdateNotification {
                         revision: receipt.revision,
-                        dirty: None,
+                        dirty,
                     });
                 }
                 let _ = env.reply.send(result);
@@ -91,6 +107,46 @@ fn run_applier(
             }
         }
     }
+}
+
+/// Returns `true` for commands that change selection/clipboard state but never
+/// touch cel pixel data — the UI can skip all cel fetch/upload work for these.
+fn is_cel_neutral(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::SelectRegion { .. }
+            | Command::SelectMask { .. }
+            | Command::ClearSelection
+            | Command::Copy
+    )
+}
+
+/// Derive a cel-scoped dirty hint from a freshly-committed history entry.
+///
+/// Returns `None` (→ full reload) for structural (`Meta`) patches or empty
+/// pixel patches; otherwise the `(layer, frame)` plus the min/max bounding box
+/// of every changed pixel.
+fn patch_dirty(entry: &HistoryEntry) -> Option<CelDirty> {
+    let pp = match &entry.patch_direct {
+        Patch::Pixel(pp) => pp,
+        Patch::Compound(pp, _) => pp.as_ref(),
+        Patch::Meta(_) => return None,
+    };
+    if pp.pixels.is_empty() {
+        return None;
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0u32, 0u32);
+    for (x, y, _) in &pp.pixels {
+        x0 = x0.min(*x);
+        y0 = y0.min(*y);
+        x1 = x1.max(*x);
+        y1 = y1.max(*y);
+    }
+    Some(CelDirty {
+        layer: pp.layer_idx,
+        frame: pp.frame_idx,
+        rect: (x0, y0, x1 - x0 + 1, y1 - y0 + 1),
+    })
 }
 
 // ─── Optimistic-concurrency check ─────────────────────────────────────────

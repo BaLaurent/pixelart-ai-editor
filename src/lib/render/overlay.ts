@@ -53,15 +53,6 @@ export function footprintOutlineSegments(pixels: Coord[]): Segment[] {
   return segs;
 }
 
-/** Live stroke being drawn this gesture (pixels already accumulated). */
-export interface LiveStroke {
-  pixels: Coord[];
-  /** Resolved CSS fill (`rgba(...)`). Ignored when `erase` is true. */
-  css: string;
-  /** Eraser stroke → draw a translucent marker instead of an opaque fill. */
-  erase: boolean;
-}
-
 /** A single document pixel filled with an explicit colour (move-tool ghost). */
 export interface ColoredCell {
   x: number;
@@ -80,8 +71,11 @@ export interface OverlayInput {
   zoom: number;
   panX: number;
   panY: number;
-  /** Pixels painted so far in the active stroke, or null when idle. */
-  stroke: LiveStroke | null;
+  /** Prepared live-stroke buffer (document-space, 1 buffer px = 1 doc px), or null when idle. */
+  strokeBuffer: HTMLCanvasElement | null;
+  /** Document dimensions, for scaling the stroke-buffer blit to the current view. */
+  docW: number;
+  docH: number;
   /** Brush footprint under the cursor (document pixels), or null. */
   footprint: Coord[] | null;
   /** Hovered document pixel for the crosshair, or null. */
@@ -105,7 +99,6 @@ export interface OverlayInput {
   transformHandles: Coord[] | null;
 }
 
-const STROKE_ERASE_FILL = 'rgba(255, 255, 255, 0.35)';
 const OUTLINE_LIGHT = 'rgba(255, 255, 255, 0.9)';
 const OUTLINE_DARK = 'rgba(0, 0, 0, 0.85)';
 
@@ -127,13 +120,15 @@ export function renderOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput
   const devX = (gx: number) => ox + gx * cell;
   const devY = (gy: number) => oy + gy * cell;
 
-  // 1. Live stroke fill — instant feedback before the commit lands.
-  if (input.stroke && input.stroke.pixels.length > 0) {
-    ctx.fillStyle = input.stroke.erase ? STROKE_ERASE_FILL : input.stroke.css;
-    const span = Math.ceil(cell);
-    for (const p of input.stroke.pixels) {
-      ctx.fillRect(Math.round(devX(p.x)), Math.round(devY(p.y)), span, span);
-    }
+  // 1. Live stroke — blit the prepared document-space buffer, scaled to the view.
+  if (input.strokeBuffer) {
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      input.strokeBuffer,
+      0, 0, input.docW, input.docH,
+      Math.round(devX(0)), Math.round(devY(0)),
+      Math.round(input.docW * cell), Math.round(input.docH * cell),
+    );
   }
 
   // 1b. Move-tool ghost — the lifted selection content floating at its offset.

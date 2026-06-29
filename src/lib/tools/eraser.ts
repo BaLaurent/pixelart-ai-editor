@@ -16,14 +16,14 @@ import { getBrushPixels } from './brushShape.js';
 export class EraserTool implements ToolHandler {
   #active = false;
   #seen = new Set<string>();
-  #coords = new Map<string, Coord>();
+  #order: Coord[] = [];
   #lastCoord: Coord | null = null;
 
   onPointerDown(ev: PointerEventData, ctx: ToolCtx): Command[] {
     const at = mapPointerToCanvas(ev.clientX, ev.clientY, ctx.view);
     this.#active = true;
     this.#seen.clear();
-    this.#coords.clear();
+    this.#order = [];
     this.#lastCoord = at;
     this.#accumulate(at, ctx);
     return [];
@@ -46,26 +46,25 @@ export class EraserTool implements ToolHandler {
   onPointerUp(_ev: PointerEventData, ctx: ToolCtx): Command[] {
     if (!this.#active) return [];
     this.#active = false;
-    const cmds: Command[] = [...this.#coords.values()].map((at) => ({
+    const cmds: Command[] = this.#order.map((at) => ({
       type: 'erase' as const,
       layer: ctx.layer ?? null,
       at,
     }));
     this.#seen.clear();
-    this.#coords.clear();
+    this.#order = [];
     this.#lastCoord = null;
     return cmds;
   }
 
   getStrokePreview(): { pixels: Coord[] } | null {
-    if (!this.#active) return null;
-    return { pixels: [...this.#coords.values()] };
+    return this.#active ? { pixels: this.#order } : null;
   }
 
   cancel(): void {
     this.#active = false;
     this.#seen.clear();
-    this.#coords.clear();
+    this.#order = [];
     this.#lastCoord = null;
   }
 
@@ -74,7 +73,7 @@ export class EraserTool implements ToolHandler {
       const k = `${p.x},${p.y}`;
       if (!this.#seen.has(k)) {
         this.#seen.add(k);
-        this.#coords.set(k, p);
+        this.#order.push(p);
       }
     }
   }

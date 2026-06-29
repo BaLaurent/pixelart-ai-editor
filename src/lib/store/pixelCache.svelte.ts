@@ -9,6 +9,19 @@
 export const pixelCache = $state({
   /** layerId::frameIndex → RGBA8 flat Uint8Array */
   cels: new Map<string, Uint8Array>(),
+  /**
+   * Reactive hand-off for the targeted dirty-rect upload: set by the
+   * EVT_DOC_UPDATED handler after patching `cels` in place, consumed by App's
+   * upload `$effect` which uploads just this rect to the renderer. `null` = idle.
+   */
+  pendingUpload: null as
+    | {
+        layerId: string;
+        frameIndex: number;
+        rect: { x: number; y: number; w: number; h: number };
+        data: Uint8Array;
+      }
+    | null,
 });
 
 export function celKey(layerId: string, frameIndex: number): string {

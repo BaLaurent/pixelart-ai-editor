@@ -1,5 +1,6 @@
 //! Read-only IPC queries — no mutation, no Receipt.
 
+use tauri::ipc::Response;
 use tauri::State;
 
 use drawkov_model::{Color, DocInfo, DocRead, FrameInfo, LayerInfo, PaletteInfo};
@@ -33,12 +34,31 @@ pub fn get_cel_pixels(
     state: State<AppState>,
     layer: Option<usize>,
     frame: usize,
-) -> Result<Vec<u8>, IpcError> {
+) -> Result<Response, IpcError> {
     let doc = state.app_doc.document_owned();
     let layer_idx = layer.unwrap_or(doc.active_layer);
-    Ok(drawkov_core::get_cel_pixels_from_doc(
+    Ok(Response::new(drawkov_core::get_cel_pixels_from_doc(
         &doc, layer_idx, frame,
-    ))
+    )))
+}
+
+/// Read a rectangular window of one layer×frame cel as raw RGBA8 bytes
+/// (`w * h * 4`, row-major).  Backs the incremental dirty-rect commit path so a
+/// committed edit refetches only the changed rect of the one changed cel.
+#[tauri::command]
+pub fn get_cel_pixels_rect(
+    state: State<AppState>,
+    layer: usize,
+    frame: usize,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+) -> Result<Response, IpcError> {
+    let doc = state.app_doc.document_owned();
+    Ok(Response::new(drawkov_core::get_cel_pixels_rect_from_doc(
+        &doc, layer, frame, x, y, w, h,
+    )))
 }
 
 #[tauri::command]

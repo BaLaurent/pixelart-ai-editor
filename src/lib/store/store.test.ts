@@ -45,15 +45,18 @@ beforeEach(async () => {
   doc.info = null; doc.layers = []; doc.frames = []; doc.revision = 0;
   governance.pendingConsent = null; governance.auditEntries = [];
   pixelCache.cels.clear();
+  pixelCache.pendingUpload = null;
   view.activeTool = 'pencil'; view.activeColor = '#000000ff';
   selection.active = false;
 
-  mockInvoke.mockImplementation(async (cmd: string) => {
+  mockInvoke.mockImplementation(async (cmd: string, args?: Record<string, number>) => {
     if (cmd === 'get_canvas_info') return { id: 'd1', name: 'Doc', width: 8, height: 8, color_mode: 'rgba', active_frame: 0, active_layer: 0, layer_count: 1, frame_count: 1, revision: 7 };
     if (cmd === 'get_layers') return [{ id: 'L1', z_order: 0, name: 'BG', opacity: 1, blend_mode: 'normal', visible: true, locked: false, group_id: null }];
     if (cmd === 'get_frames') return [{ id: 'F0', index: 0, duration_ms: 100 }];
     if (cmd === 'get_palette') return { id: 'P1', name: 'Default', indexed: false, colors: [[0, 0, 0, 255]] };
     if (cmd === 'get_pixels') return new Array(8 * 8 * 4).fill(0);
+    if (cmd === 'get_cel_pixels') return new Uint8Array(8 * 8 * 4).buffer;
+    if (cmd === 'get_cel_pixels_rect') return new Uint8Array(args!.w * args!.h * 4).buffer;
     return undefined;
   });
 
@@ -89,7 +92,7 @@ describe('document store + doc-updated event', () => {
     const layerCount = doc.layers.length;
 
     // Dirty-rect update should bump revision but not clear layers
-    await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 8, dirty: { x: 0, y: 0, w: 4, h: 4 } } });
+    await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 8, dirty: { layer: 0, frame: 0, rect: { x: 0, y: 0, w: 4, h: 4 } } } });
     expect(doc.revision).toBe(8);
     expect(doc.layers).toHaveLength(layerCount);
   });
@@ -111,14 +114,16 @@ describe('pixelCache store', () => {
     expect(pixelCache.cels.get(celKey('L1', 0))![0]).toBe(1);
   });
 
-  it('doc-updated dirty path calls get_cel_pixels for the active layer/frame', async () => {
-    // Full refresh first so doc.layers is populated
+  it('doc-updated dirty path fetches only the changed rect via get_cel_pixels_rect', async () => {
+    // Full refresh first so doc.layers/doc.info are populated
     await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 7 } });
     mockInvoke.mockClear();
 
-    // Dirty rect update
-    await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 8, dirty: { x: 0, y: 0, w: 2, h: 2 } } });
-    expect(mockInvoke).toHaveBeenCalledWith('get_cel_pixels', expect.objectContaining({ layer: 0, frame: 0 }));
+    // Dirty rect update → targeted fetch + in-place patch hand-off (no full reload)
+    await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 8, dirty: { layer: 0, frame: 0, rect: { x: 0, y: 0, w: 2, h: 2 } } } });
+    expect(mockInvoke).toHaveBeenCalledWith('get_cel_pixels_rect', { layer: 0, frame: 0, x: 0, y: 0, w: 2, h: 2 });
+    expect(mockInvoke).not.toHaveBeenCalledWith('get_cel_pixels', expect.anything());
+    expect(pixelCache.pendingUpload?.rect).toEqual({ x: 0, y: 0, w: 2, h: 2 });
   });
 });
 

@@ -39,6 +39,19 @@ pub enum Envelope {
     },
 }
 
+/// A cel-scoped dirty hint emitted by the applier: which `(layer, frame)` cel
+/// changed and the bounding box of changed pixels within it.
+///
+/// A zero-size `rect` (`w == 0 || h == 0`) means the cel's metadata changed but
+/// no pixel data did (selection/copy) — the UI skips all cel work.
+#[derive(Debug, Clone, Copy)]
+pub struct CelDirty {
+    pub layer: usize,
+    pub frame: usize,
+    /// Changed-pixel bounding box `(x, y, w, h)` within the cel.
+    pub rect: (u32, u32, u32, u32),
+}
+
 /// Notification emitted by the applier after each successful command.
 ///
 /// The UI thread consumes this channel to know when to re-render.
@@ -48,7 +61,7 @@ pub enum Envelope {
 pub struct UpdateNotification {
     /// The document revision after the command that triggered this notification.
     pub revision: Revision,
-    /// The bounding box of changed pixels `(x, y, w, h)`, or `None` when the
-    /// whole canvas was potentially affected (e.g. `NewDocument`, `ClearLayer`).
-    pub dirty: Option<(u32, u32, u32, u32)>,
+    /// The changed cel + rect, or `None` when the whole document was potentially
+    /// affected (structural changes, undo/redo) and a full reload is required.
+    pub dirty: Option<CelDirty>,
 }

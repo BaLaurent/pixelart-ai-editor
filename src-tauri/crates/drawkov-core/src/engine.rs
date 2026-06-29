@@ -289,7 +289,7 @@ pub fn start_engine_blank(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use drawkov_model::{Color, ColorMode, Command, Coord, DocRead, Settings};
+    use drawkov_model::{Color, ColorMode, Command, Coord, DocRead, PixelEntry, Settings};
 
     fn settings() -> usize {
         Settings::default().history_limit
@@ -382,6 +382,45 @@ mod tests {
                 actual: 1
             })
         ));
+    }
+
+    // TC-ENG-DIRTY: the post-commit notification carries a precise cel-dirty hint.
+    #[test]
+    fn dirty_hint_pixel_selection_and_structural() {
+        let (_engine, sink, rx) = start_engine_blank(16, 16, ColorMode::Rgba, None, settings());
+
+        // 1. SetPixels of a scattered set → bbox = min/max envelope on the right cel.
+        sink.submit(
+            Actor::Human,
+            Command::SetPixels {
+                layer: None,
+                frame: None,
+                pixels: vec![
+                    PixelEntry { at: Coord { x: 2, y: 3 }, color: Color::Rgba(1, 2, 3, 255) },
+                    PixelEntry { at: Coord { x: 9, y: 5 }, color: Color::Rgba(4, 5, 6, 255) },
+                    PixelEntry { at: Coord { x: 5, y: 8 }, color: Color::Rgba(7, 8, 9, 255) },
+                ],
+            },
+            None,
+        )
+        .unwrap();
+        let notif = rx.recv().unwrap();
+        let d = notif.dirty.expect("pixel edit must report a dirty cel");
+        assert_eq!((d.layer, d.frame), (0, 0));
+        // x ∈ [2,9] → (x=2, w=8); y ∈ [3,8] → (y=3, h=6).
+        assert_eq!(d.rect, (2, 3, 8, 6));
+
+        // 2. ClearSelection is cel-neutral → zero-size rect (no cel work).
+        sink.submit(Actor::Human, Command::ClearSelection, None).unwrap();
+        let notif = rx.recv().unwrap();
+        let d = notif.dirty.expect("selection edit still reports a (zero-rect) hint");
+        assert_eq!(d.rect, (0, 0, 0, 0));
+
+        // 3. A structural layer op → None (full reload).
+        sink.submit(Actor::Human, Command::NewLayer { name: None, above: None }, None)
+            .unwrap();
+        let notif = rx.recv().unwrap();
+        assert!(notif.dirty.is_none(), "structural op must force a full reload");
     }
 
     // TC-ENG-04: N producers → all applied, revision = N*M, per-producer order preserved.

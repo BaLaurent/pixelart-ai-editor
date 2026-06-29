@@ -16,12 +16,15 @@ export class PencilTool implements ToolHandler {
   #active = false;
   /** Key = "x,y"; stores the final color at each canvas position. */
   #stroke = new Map<string, { at: Coord; color: string }>();
+  /** Append-only first-seen coord order, returned by reference for the live preview. */
+  #order: Coord[] = [];
   #lastCoord: Coord | null = null;
 
   onPointerDown(ev: PointerEventData, ctx: ToolCtx): Command[] {
     const at = mapPointerToCanvas(ev.clientX, ev.clientY, ctx.view);
     this.#active = true;
     this.#stroke.clear();
+    this.#order = [];
     this.#lastCoord = at;
     this.#paint(at, ctx);
     return [];
@@ -52,19 +55,21 @@ export class PencilTool implements ToolHandler {
   }
 
   getStrokePreview(): { pixels: Coord[] } | null {
-    if (!this.#active) return null;
-    return { pixels: [...this.#stroke.values()].map((v) => v.at) };
+    return this.#active ? { pixels: this.#order } : null;
   }
 
   cancel(): void {
     this.#active = false;
     this.#stroke.clear();
+    this.#order = [];
     this.#lastCoord = null;
   }
 
   #paint(center: Coord, ctx: ToolCtx): void {
     for (const p of getBrushPixels(center, ctx.brush, ctx.view.canvasWidth, ctx.view.canvasHeight)) {
-      this.#stroke.set(`${p.x},${p.y}`, { at: p, color: ctx.color });
+      const k = `${p.x},${p.y}`;
+      if (!this.#stroke.has(k)) this.#order.push(p);
+      this.#stroke.set(k, { at: p, color: ctx.color });
     }
   }
 }

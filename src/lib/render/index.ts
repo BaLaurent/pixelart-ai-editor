@@ -22,7 +22,7 @@ export { DEFAULT_ONION_PARAMS } from './onion.js';
 
 // Cursor / brush-preview overlay (drawn on a sibling canvas above the renderer).
 export { renderOverlay, footprintOutlineSegments } from './overlay.js';
-export type { OverlayInput, LiveStroke, ColoredCell, Segment } from './overlay.js';
+export type { OverlayInput, ColoredCell, Segment } from './overlay.js';
 
 // Shader blend-mode constants (useful for any future shader extension).
 export {

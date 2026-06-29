@@ -13,7 +13,7 @@ import {
   EVT_AUDIT_APPENDED,
 } from '$lib/contract';
 import { doc } from '$lib/store/document.svelte.js';
-import { pixelCache, setCel } from '$lib/store/pixelCache.svelte.js';
+import { pixelCache, setCel, applyDirtyRect } from '$lib/store/pixelCache.svelte.js';
 import { selection } from '$lib/store/selection.svelte.js';
 import { governance } from '$lib/store/governance.svelte.js';
 import type { AuditEntry, ConsentRequest } from '$lib/panels/governance/types.js';
@@ -23,6 +23,7 @@ import {
   getFrames,
   getPalette,
   getCelPixels,
+  getCelPixelsRect,
 } from './commands.js';
 
 // ---------------------------------------------------------------------------
@@ -31,7 +32,7 @@ import {
 
 export interface DocUpdatedPayload {
   revision: number;
-  dirty?: { x: number; y: number; w: number; h: number };
+  dirty?: { layer: number; frame: number; rect: { x: number; y: number; w: number; h: number } };
 }
 
 export interface TimelineUpdatedPayload {
@@ -55,17 +56,19 @@ export async function registerEventListeners(): Promise<Unlisten> {
       doc.revision = revision;
 
       if (dirty) {
-        // Incremental: refetch the active frame's cels and patch the cache.
+        // Selection / clipboard edits report a zero-size rect: no cel data
+        // changed, so there is nothing to fetch or upload.
+        if (dirty.rect.w === 0 || dirty.rect.h === 0) return;
         const info = doc.info;
-        if (info) {
-          for (let i = 0; i < doc.layers.length; i++) {
-            const raw = await getCelPixels(i, info.active_frame);
-            setCel(doc.layers[i].id, info.active_frame, new Uint8Array(raw));
-          }
-          // Svelte 5 does not track in-place Map mutations; reassign to trigger
-          // the $effect in App.svelte that re-uploads cels and re-renders.
-          pixelCache.cels = new Map(pixelCache.cels);
-        }
+        const layer = doc.layers[dirty.layer];
+        if (!info || !layer) return;
+        // Refetch only the changed rect of the one changed cel as raw bytes.
+        const data = new Uint8Array(await getCelPixelsRect(dirty.layer, dirty.frame, dirty.rect));
+        // Patch the cache in place — deliberately does NOT reassign `cels`, so the
+        // App cels $effect (full re-upload) stays dormant…
+        applyDirtyRect(layer.id, dirty.frame, info.width, dirty.rect, data);
+        // …the targeted upload is driven by this hand-off instead.
+        pixelCache.pendingUpload = { layerId: layer.id, frameIndex: dirty.frame, rect: dirty.rect, data };
       } else {
         // Whole-canvas / structural change (dirty == null): refresh metadata,
         // then reload all cels so the renderer sees the new pixels.

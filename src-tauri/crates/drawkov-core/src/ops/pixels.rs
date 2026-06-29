@@ -173,6 +173,33 @@ pub fn get_cel_pixels_from_doc(doc: &Document, layer_idx: usize, frame_idx: usiz
     out
 }
 
+/// Read a rectangular window of one layer×frame cel as a flat, row-major RGBA
+/// byte buffer (`w * h * 4` bytes).  Out-of-range coords read transparent — same
+/// contract as [`get_cel_pixels_from_doc`]; the rect always comes from an
+/// in-bounds bbox.  Used by the incremental dirty-rect commit path.
+pub fn get_cel_pixels_rect_from_doc(
+    doc: &Document,
+    layer_idx: usize,
+    frame_idx: usize,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+) -> Vec<u8> {
+    let mut out = vec![0u8; (w as usize) * (h as usize) * 4];
+    for row in 0..h {
+        for col in 0..w {
+            let [r, g, b, a] = read_pixel_at_linked(doc, layer_idx, frame_idx, x + col, y + row);
+            let idx = ((row * w + col) * 4) as usize;
+            out[idx] = r;
+            out[idx + 1] = g;
+            out[idx + 2] = b;
+            out[idx + 3] = a;
+        }
+    }
+    out
+}
+
 /// Get (or create) a mutable `PixelBuffer` for `(frame_idx, layer_idx)`,
 /// following one level of `linked_cel_id` to the authoritative cel.
 pub(crate) fn get_cel_buffer_linked(
@@ -738,6 +765,43 @@ mod tests {
             None,
             "partial write must not occur"
         );
+    }
+
+    // TC-PIX-RECT: get_cel_pixels_rect_from_doc matches the window of the full cel.
+    #[test]
+    fn cel_pixels_rect_matches_full_window() {
+        let mut doc = make_rgba_doc(8, 8);
+        apply_set_pixels_raw(
+            &mut doc,
+            None,
+            0,
+            vec![
+                PixelEntry { at: Coord { x: 2, y: 3 }, color: Color::Rgba(10, 20, 30, 255) },
+                PixelEntry { at: Coord { x: 4, y: 5 }, color: Color::Rgba(40, 50, 60, 255) },
+                PixelEntry { at: Coord { x: 3, y: 4 }, color: Color::Rgba(70, 80, 90, 255) },
+            ],
+        )
+        .unwrap();
+
+        let full = get_cel_pixels_from_doc(&doc, 0, 0);
+        let (rx, ry, rw, rh) = (2u32, 3u32, 3u32, 3u32);
+        let rect = get_cel_pixels_rect_from_doc(&doc, 0, 0, rx, ry, rw, rh);
+
+        assert_eq!(rect.len(), (rw * rh * 4) as usize);
+        let w = doc.width;
+        for row in 0..rh {
+            for col in 0..rw {
+                let full_idx = (((ry + row) * w + (rx + col)) * 4) as usize;
+                let rect_idx = ((row * rw + col) * 4) as usize;
+                assert_eq!(
+                    rect[rect_idx..rect_idx + 4],
+                    full[full_idx..full_idx + 4],
+                    "mismatch at ({}, {})",
+                    rx + col,
+                    ry + row,
+                );
+            }
+        }
     }
 
     // TC-PIX-04: SetPixels batch size cap.

@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { rasterizeShapePreview } from './rasterizeShape.js';
 import { EllipseTool } from './ellipse.js';
-import { renderOverlay } from '$lib/render/overlay.js';
 import type { ShapePreview, ToolCtx } from './types.js';
 
 const COLOR = '#ff0000ff';
@@ -93,21 +92,8 @@ function ctx16(): ToolCtx {
   };
 }
 
-/** Minimal recording 2D context — jsdom has no real canvas context. */
-function recordingCtx() {
-  const fillRect: number[][] = [];
-  const ctx = {
-    fillStyle: '',
-    imageSmoothingEnabled: true,
-    setTransform: () => {},
-    clearRect: () => {},
-    fillRect: (...a: number[]) => fillRect.push(a),
-  };
-  return { ctx: ctx as unknown as CanvasRenderingContext2D, fillRect };
-}
-
-describe('shape preview pipeline (tool \u2192 rasterise \u2192 overlay)', () => {
-  it('paints a live ellipse outline onto the overlay during a drag', () => {
+describe('shape preview pipeline (tool → rasterise)', () => {
+  it('rasterises an ellipse-tool drag into a hollow rim preview', () => {
     const tool = new EllipseTool();
     const c = ctx16();
     // Drag (4,5)\u2192(10,9): centre (7,7), rx 3, ry 2 (axis-aligned bounding box).
@@ -119,26 +105,9 @@ describe('shape preview pipeline (tool \u2192 rasterise \u2192 overlay)', () => 
     const pixels = rasterizeShapePreview(preview as ShapePreview, 16, 16);
     expect(pixels.length).toBeGreaterThan(0);
 
-    const { ctx, fillRect } = recordingCtx();
-    renderOverlay(ctx, {
-      width: 16,
-      height: 16,
-      dpr: 1,
-      zoom: 1,
-      panX: 0,
-      panY: 0,
-      stroke: { pixels, css: 'rgba(255, 0, 0, 1)', erase: false },
-      footprint: null,
-      crosshair: null,
-      marquee: null,
-      lassoPath: null,
-      selectionMask: null,
-      coloredCells: null,
-      transformHandles: null,
-    });
-
-    // zoom 1, dpr 1 → device px == document px. The four rim extrema get filled.
-    const filled = new Set(fillRect.map(([x, y]) => `${x},${y}`));
+    // The rasterised preview is the hollow ellipse rim App blits into the live-
+    // stroke buffer; assert the rim extrema are present and the centre is hollow.
+    const filled = new Set(pixels.map((p) => `${p.x},${p.y}`));
     expect(filled.has('10,7')).toBe(true); // +rx
     expect(filled.has('4,7')).toBe(true); // -rx
     expect(filled.has('7,9')).toBe(true); // +ry

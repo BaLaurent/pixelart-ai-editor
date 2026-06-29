@@ -38,7 +38,7 @@
 
   // --- Renderer ---------------------------------------------------------------
   import { Renderer, DEFAULT_ONION_PARAMS, fitView, renderOverlay } from '$lib/render/index.js';
-  import type { OnionParams, CelUpload, LiveStroke, ColoredCell } from '$lib/render/index.js';
+  import type { OnionParams, CelUpload, ColoredCell } from '$lib/render/index.js';
 
   // --- Tools -----------------------------------------------------------------
   import { PencilTool   } from '$lib/tools/pencil.js';
@@ -155,8 +155,13 @@
   let dpr = $state(1);
   /** Last pointer position (client px) while over the canvas; null = outside. */
   let lastPointer = $state<{ clientX: number; clientY: number } | null>(null);
-  /** Pixels painted so far in the active stroke, shown live before it commits. */
-  let liveStroke = $state<LiveStroke | null>(null);
+  /** Document-space offscreen buffer holding the in-progress stroke/shape preview. */
+  let strokeBuffer: HTMLCanvasElement | null = null;
+  let strokeBufferCtx: CanvasRenderingContext2D | null = null;
+  /** Count of stroke pixels already drawn into the buffer (incremental freehand). */
+  let strokeFilled = 0;
+  /** True while a live stroke/shape preview should be blitted by the overlay. */
+  let strokeActive = $state(false);
   /** Live selection marquee/path preview during a select drag, or null. */
   let selPreview = $state<SelectionPreview | null>(null);
   /** Membership set of the committed selection mask, for clipping live previews. */
@@ -316,6 +321,7 @@
       renderer?.dispose();
       renderer = Renderer.mount(canvas, { docWidth: doc.info.width, docHeight: doc.info.height });
       mountedKey = `${doc.info.id}:${doc.info.width}:${doc.info.height}`;
+      ensureStrokeBuffer(doc.info.width, doc.info.height);
 
       syncCanvasSize();
 
@@ -405,27 +411,28 @@
     renderer.render();
   });
 
-  // When the pixel cache changes (full reload), re-upload all cels.
+  // When the pixel cache is fully reloaded (structural change / undo), re-upload
+  // every cel and recomposite.
   $effect(() => {
     if (!renderer) return;
     // Touch the map to establish the reactive dependency.
     void pixelCache.cels.size;
     uploadAllCels();
     renderer.render();
-    // A commit's repaint just landed — drop the now-redundant frozen stroke.
-    if (pendingCommit) {
-      pendingCommit = false;
-      liveStroke = null;
+    finishCommitCleanup();
+  });
+
+  // Targeted dirty-rect upload: a committed pixel edit handed off exactly one
+  // changed rect of one cel — upload just that rect (no full re-tile / reload).
+  $effect(() => {
+    const up = pixelCache.pendingUpload;
+    if (!up) return;
+    if (renderer && up.frameIndex === (doc.info?.active_frame ?? 0)) {
+      renderer.uploadDirtyRect(up.layerId, up.rect, up.data);
+      renderer.render();
     }
-    // A move's repaint landed — the real moved pixels are now on the main
-    // canvas, so drop the floating ghost + cleared-source preview.
-    if (moveGesture?.committing) {
-      moveGesture = null;
-    }
-    // A scale's repaint landed — drop the floating resampled ghost.
-    if (scaleSession?.committing) {
-      scaleSession = null;
-    }
+    finishCommitCleanup();
+    pixelCache.pendingUpload = null;
   });
 
   // Repaint the cursor / live-stroke overlay whenever the view, brush, pointer,
@@ -448,6 +455,28 @@
       }
     }
     if (uploads.length) renderer.uploadCels(uploads);
+  }
+
+  /**
+   * Drop the now-redundant in-progress overlays once a commit's repaint lands.
+   * Shared by the full-reload cels $effect and the targeted dirty-rect upload
+   * $effect, so a commit cleans up regardless of which repaint path ran.
+   */
+  function finishCommitCleanup(): void {
+    // A commit's repaint just landed — drop the now-redundant frozen stroke.
+    if (pendingCommit) {
+      pendingCommit = false;
+      strokeActive = false;
+    }
+    // A move's repaint landed — the real moved pixels are now on the main
+    // canvas, so drop the floating ghost + cleared-source preview.
+    if (moveGesture?.committing) {
+      moveGesture = null;
+    }
+    // A scale's repaint landed — drop the floating resampled ghost.
+    if (scaleSession?.committing) {
+      scaleSession = null;
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -491,6 +520,10 @@
   function onPointerDown(e: PointerEvent): void {
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     lastPointer = { clientX: e.clientX, clientY: e.clientY };
+    // Start each gesture with a clean stroke buffer; the next updateLiveStroke
+    // re-activates it for the pencil / eraser / shape tools.
+    strokeActive = false;
+    strokeFilled = 0;
     // Drag-to-pan: middle mouse button (any tool) or the dedicated pan tool.
     if ((e.buttons & 4) !== 0 || view.activeTool === 'pan') {
       e.preventDefault();
@@ -556,7 +589,7 @@
     handleSelectionResult();
     if (cmds.length === 0) {
       // Nothing to commit (e.g. click outside bounds) — drop any live overlay.
-      liveStroke = null;
+      strokeActive = false;
       pendingCommit = false;
       return;
     }
@@ -566,7 +599,7 @@
     for (const cmd of cmds) {
       submitCommand(cmd).catch((err) => {
         console.error(err);
-        liveStroke = null;
+        strokeActive = false;
         pendingCommit = false;
       });
     }
@@ -585,27 +618,63 @@
     return rgba ? `rgba(${rgba.r}, ${rgba.g}, ${rgba.b}, ${rgba.a / 255})` : 'rgba(0, 0, 0, 1)';
   }
 
-  /** Snapshot the active gesture's pixels for the live overlay (freehand stroke or shape). */
+  const STROKE_ERASE_FILL = 'rgba(255, 255, 255, 0.35)';
+
+  /** (Re)create the document-space offscreen buffer that holds the live stroke. */
+  function ensureStrokeBuffer(w: number, h: number): void {
+    if (!strokeBuffer) strokeBuffer = document.createElement('canvas');
+    if (strokeBuffer.width !== w) strokeBuffer.width = w;
+    if (strokeBuffer.height !== h) strokeBuffer.height = h;
+    strokeBufferCtx = strokeBuffer.getContext('2d');
+    if (strokeBufferCtx) strokeBufferCtx.imageSmoothingEnabled = false;
+    strokeActive = false;
+    strokeFilled = 0;
+  }
+
+  /**
+   * Maintain the document-space live-stroke buffer for the active gesture.
+   * Freehand strokes fill only the pixels appended since the previous move
+   * (incremental, O(new) per move); shapes clear + re-rasterise each move. The
+   * buffer is blitted once by the overlay; `strokeActive` gates whether shown.
+   */
   function updateLiveStroke(): void {
     const handler = toolHandlers[view.activeTool];
-    let pixels: Coord[] | null = null;
-    let erase = false;
+    const bctx = strokeBufferCtx;
+    if (!bctx || !strokeBuffer) { strokeActive = false; return; }
+
     const stroke = handler.getStrokePreview?.();
     if (stroke && stroke.pixels.length > 0) {
-      pixels = stroke.pixels;
-      erase = view.activeTool === 'eraser';
-    } else {
-      const shape = handler.getPreview?.();
-      if (shape) {
-        const tv = toolView();
-        pixels = rasterizeShapePreview(shape, tv.canvasWidth, tv.canvasHeight);
+      if (!strokeActive) {
+        bctx.clearRect(0, 0, strokeBuffer.width, strokeBuffer.height);
+        strokeFilled = 0;
+        strokeActive = true;
       }
+      bctx.fillStyle = view.activeTool === 'eraser' ? STROKE_ERASE_FILL : resolveColorCss();
+      for (let i = strokeFilled; i < stroke.pixels.length; i++) {
+        const p = stroke.pixels[i];
+        if (maskSet && !maskSet.has(`${p.x},${p.y}`)) continue;
+        bctx.fillRect(p.x, p.y, 1, 1);
+      }
+      strokeFilled = stroke.pixels.length;
+      return;
     }
-    // Mirror the backend's selection clip so the preview matches the commit.
-    if (pixels && maskSet) {
-      pixels = pixels.filter((p) => maskSet.has(`${p.x},${p.y}`));
+
+    const shape = handler.getPreview?.();
+    if (shape) {
+      const tv = toolView();
+      const pixels = rasterizeShapePreview(shape, tv.canvasWidth, tv.canvasHeight);
+      bctx.clearRect(0, 0, strokeBuffer.width, strokeBuffer.height);
+      bctx.fillStyle = resolveColorCss();
+      for (const p of pixels) {
+        if (maskSet && !maskSet.has(`${p.x},${p.y}`)) continue;
+        bctx.fillRect(p.x, p.y, 1, 1);
+      }
+      strokeFilled = 0;
+      strokeActive = true;
+      return;
     }
-    liveStroke = pixels && pixels.length > 0 ? { pixels, css: resolveColorCss(), erase } : null;
+
+    strokeActive = false;
   }
 
   /** Snapshot the active select tool's live marquee/path for the overlay. */
@@ -752,7 +821,9 @@
       zoom: view.zoom,
       panX: view.panX,
       panY: view.panY,
-      stroke: liveStroke,
+      strokeBuffer: strokeActive ? strokeBuffer : null,
+      docW: cw,
+      docH: ch,
       footprint,
       crosshair,
       marquee,

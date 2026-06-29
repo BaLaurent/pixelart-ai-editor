@@ -133,11 +133,32 @@ export function getCanvasInfo(): Promise<DocInfo> {
 }
 
 /**
- * Fetch raw RGBA8 pixel data for one cel (layer index × frame index).
- * Returns a flat array of bytes, length == docWidth * docHeight * 4.
+ * Fetch raw RGBA8 pixel data for one full cel (layer index × frame index).
+ * Returns an `ArrayBuffer` of `docWidth * docHeight * 4` bytes (raw IPC payload,
+ * not a JSON number array).
  */
-export function getCelPixels(layer: number, frame: number): Promise<number[]> {
-  return invoke<number[]>('get_cel_pixels', { layer, frame });
+export function getCelPixels(layer: number, frame: number): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>('get_cel_pixels', { layer, frame });
+}
+
+/**
+ * Fetch raw RGBA8 pixel data for one rectangular window of a cel — backs the
+ * incremental dirty-rect commit path. Returns an `ArrayBuffer` of
+ * `rect.w * rect.h * 4` bytes, row-major.
+ */
+export function getCelPixelsRect(
+  layer: number,
+  frame: number,
+  rect: { x: number; y: number; w: number; h: number },
+): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>('get_cel_pixels_rect', {
+    layer,
+    frame,
+    x: rect.x,
+    y: rect.y,
+    w: rect.w,
+    h: rect.h,
+  });
 }
 
 export function getLayers(): Promise<LayerInfo[]> {

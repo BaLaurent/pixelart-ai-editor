@@ -287,6 +287,12 @@ impl HistoryStack {
         }
     }
 
+    /// Read-only access to the most recently pushed entry (the top of the undo
+    /// stack). Used by the applier to derive the post-commit dirty hint.
+    pub fn last_entry(&self) -> Option<&HistoryEntry> {
+        self.entries.back()
+    }
+
     /// Undo the top (most recent) entry regardless of actor.
     pub fn undo_global(
         &mut self,
