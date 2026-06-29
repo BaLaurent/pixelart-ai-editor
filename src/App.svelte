@@ -75,6 +75,7 @@
   import type { OnionSettings, PlaybackIntent } from '$lib/panels/timeline/types.js';
   import type { FileIntent } from '$lib/panels/palette/types.js';
   import type { GovernanceSettings } from '$lib/panels/governance/types.js';
+  import { extractPaletteColors, buildSetPaletteCmd } from '$lib/panels/palette/palette-ops.js';
 
   // ---------------------------------------------------------------------------
   // Tool registry: one persistent handler instance per tool name.
@@ -1348,6 +1349,13 @@
     }
   }
 
+  // PalettePanel: build a palette from the colors used across all document cels.
+  function onExtractPalette(): void {
+    const colors = extractPaletteColors(pixelCache.cels.values());
+    if (colors.length === 0) return;
+    onCommand(buildSetPaletteCmd(safePalette, colors));
+  }
+
   // Governance
   function onToggleServer(): void {
     mcpSetEnabled(!governance.serverEnabled)
@@ -1703,6 +1711,7 @@
           activeColor={view.activeColor}
           {onCommand}
           {onFileIntent}
+          {onExtractPalette}
           onColorPick={(color) => { view.activeColor = color; }}
         />
       </DockPanel>

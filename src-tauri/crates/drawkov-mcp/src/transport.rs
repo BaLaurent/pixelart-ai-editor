@@ -65,7 +65,7 @@ impl Default for McpConfig {
 /// ```
 ///
 /// # Constructor signatures (for app-shell reference)
-/// - `DrawkovMcp::new(sink, doc, audit, consent, rate, token, settings) -> DrawkovMcp`
+/// - `DrawkovMcp::new(sink, doc, audit, consent, rate, token) -> DrawkovMcp`
 /// - `build_service(state: DrawkovMcp, cfg: McpConfig) -> axum::Router`
 pub fn build_service(state: DrawkovMcp, cfg: McpConfig) -> Router {
     let state = Arc::new(state);

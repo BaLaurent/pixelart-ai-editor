@@ -1,9 +1,12 @@
-//! Structure tools: undo/redo + layer CRUD/visibility/locking/group/merge (M-10..M-12).
+//! Structure tools: undo/redo + layer CRUD/visibility/locking/group/merge + image import (M-10..M-12).
+
+use std::path::Path;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use drawkov_model::{Actor, BlendMode, Command};
+use drawkov_format_native::import_image_layer_buffer;
 use rmcp::{
     handler::server::wrapper::Parameters,
     model::{CallToolResult, Content},
@@ -90,12 +93,37 @@ pub struct SetLayerGroupParams {
     pub group_id: Option<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ImportImageParams {
+    /// Path to a raster image file (PNG, JPEG, BMP, GIF, WebP, …).
+    pub path: String,
+    /// New layer name; defaults to the file stem when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Insert above this layer index; `None` = top of the stack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub above: Option<usize>,
+    /// Target frame index; defaults to the active frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<usize>,
+}
+
 // ─── Helper ──────────────────────────────────────────────────────────────────
 
 fn ok_json<T: serde::Serialize>(v: &T) -> Result<CallToolResult, rmcp::ErrorData> {
     let text = serde_json::to_string(v)
         .map_err(|e| rmcp::ErrorData::internal_error(e.to_string(), None))?;
     Ok(CallToolResult::success(vec![Content::text(text)]))
+}
+
+/// Derive the import layer name: explicit override wins, else the source file stem.
+fn layer_name_from(path: &str, override_name: Option<&str>) -> Option<String> {
+    override_name.map(str::to_owned).or_else(|| {
+        Path::new(path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(str::to_owned)
+    })
 }
 
 // ─── Tool router ─────────────────────────────────────────────────────────────
@@ -454,6 +482,49 @@ impl DrawkovMcp {
         ok_json(&receipt)
     }
 
+    /// Import a raster image file as a new layer, fitted to the canvas.
+    #[tool(
+        name = "import_image",
+        description = "Import an image file (PNG/JPEG/BMP/GIF/WebP) as a new layer, fitted to the canvas. \
+                       Decodes server-side — avoids per-pixel set_pixels for photographic or pre-rendered content."
+    )]
+    pub async fn import_image_tool(
+        &self,
+        params: Parameters<ImportImageParams>,
+        peer: Peer<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let p = &params.0;
+        let client_id = DrawkovMcp::client_id(&peer);
+        self.audit_tool(
+            &client_id,
+            "import_image",
+            serde_json::to_value(p).unwrap_or_default(),
+        );
+        let info = self.doc.info();
+        let palette = self.doc.palette();
+        let buffer = import_image_layer_buffer(
+            Path::new(&p.path),
+            info.width,
+            info.height,
+            info.color_mode,
+            &palette.colors,
+        )
+        .map_err(|e| rmcp::ErrorData::invalid_params(format!("import_image: {e}"), None))?;
+        let name = layer_name_from(&p.path, p.name.as_deref());
+        let cmd = Command::ImportLayer {
+            name,
+            above: p.above,
+            frame: p.frame,
+            buffer,
+        };
+        let receipt = self
+            .sink
+            .submit(Actor::Ai(client_id), cmd, None)
+            .map_err(|e| core_to_mcp(&e))?;
+        self.notify_all_canvas();
+        ok_json(&receipt)
+    }
+
     /// List all layers (metadata only, read-only).
     #[tool(name = "get_layers", description = "List all layers (metadata only).")]
     pub async fn get_layers_tool(
@@ -566,6 +637,47 @@ mod tests {
                 layer: 2,
                 locked: true,
             } => {}
+            other => panic!("wrong: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn import_image_params_default_optionals() {
+        let p: super::ImportImageParams =
+            serde_json::from_value(serde_json::json!({ "path": "/tmp/a.png" })).unwrap();
+        assert_eq!(p.path, "/tmp/a.png");
+        assert!(p.name.is_none() && p.above.is_none() && p.frame.is_none());
+    }
+
+    #[test]
+    fn layer_name_defaults_to_file_stem() {
+        assert_eq!(
+            super::layer_name_from("/imgs/sprite.png", None).as_deref(),
+            Some("sprite")
+        );
+        assert_eq!(
+            super::layer_name_from("/imgs/sprite.png", Some("hero")).as_deref(),
+            Some("hero")
+        );
+    }
+
+    #[test]
+    fn import_layer_builds_correct_command() {
+        use drawkov_model::PixelBuffer;
+        let sink = RecordingSink::new();
+        let cmd = Command::ImportLayer {
+            name: Some("photo".into()),
+            above: None,
+            frame: Some(1),
+            buffer: PixelBuffer::new(2, 2),
+        };
+        sink.submit(Actor::Ai("t".into()), cmd, None).unwrap();
+        match sink.commands().into_iter().next().unwrap() {
+            Command::ImportLayer {
+                name: Some(n),
+                frame: Some(1),
+                ..
+            } => assert_eq!(n, "photo"),
             other => panic!("wrong: {other:?}"),
         }
     }

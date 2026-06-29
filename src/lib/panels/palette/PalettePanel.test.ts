@@ -37,6 +37,7 @@ function defaultProps(overrides: Record<string, unknown> = {}) {
     onCommand: vi.fn(),
     onFileIntent: vi.fn(),
     onColorPick: vi.fn(),
+    onExtractPalette: vi.fn(),
     ...overrides,
   };
 }
@@ -78,86 +79,6 @@ describe('PalettePanel — rendering', () => {
     await waitFor(() => {
       expect(screen.getByLabelText('Index 0')).toBeTruthy();
       expect(screen.getByLabelText('Index 3')).toBeTruthy();
-    });
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Reorder: emit SetPalette + RemapPalette
-// ---------------------------------------------------------------------------
-
-describe('PalettePanel — reorder', () => {
-  it('move-down button emits set_palette command', async () => {
-    const onCommand = vi.fn();
-    render(PalettePanel, defaultProps({ onCommand }));
-
-    await waitFor(() => screen.getByLabelText('Move swatch 0 down'));
-    fireEvent.click(screen.getByLabelText('Move swatch 0 down'));
-
-    await waitFor(() => {
-      expect(onCommand.mock.calls.some(([c]) => c.type === 'set_palette')).toBe(true);
-    });
-  });
-
-  it('move-down button emits remap_palette command', async () => {
-    const onCommand = vi.fn();
-    render(PalettePanel, defaultProps({ onCommand }));
-
-    await waitFor(() => screen.getByLabelText('Move swatch 0 down'));
-    fireEvent.click(screen.getByLabelText('Move swatch 0 down'));
-
-    await waitFor(() => {
-      const remapCall = onCommand.mock.calls.find(([c]) => c.type === 'remap_palette');
-      expect(remapCall).toBeDefined();
-      expect(Array.isArray(remapCall![0].mapping)).toBe(true);
-      expect(remapCall![0].mapping).toHaveLength(4);
-    });
-  });
-
-  it('move-down swaps adjacent colors in set_palette payload', async () => {
-    const onCommand = vi.fn();
-    render(PalettePanel, defaultProps({ onCommand }));
-
-    await waitFor(() => screen.getByLabelText('Move swatch 0 down'));
-    fireEvent.click(screen.getByLabelText('Move swatch 0 down'));
-
-    await waitFor(() => {
-      const setPalette = onCommand.mock.calls.find(([c]) => c.type === 'set_palette');
-      expect(setPalette).toBeDefined();
-      const { palette } = setPalette![0];
-      // red (originally at 0) should now be at index 1
-      expect(palette.colors[1]).toEqual([255, 0, 0, 255]);
-      // green (originally at 1) should now be at index 0
-      expect(palette.colors[0]).toEqual([0, 255, 0, 255]);
-    });
-  });
-
-  it('move-up button is disabled for the first swatch', async () => {
-    render(PalettePanel, defaultProps());
-
-    await waitFor(() => screen.getByLabelText('Move swatch 0 up'));
-    expect((screen.getByLabelText('Move swatch 0 up') as HTMLButtonElement).disabled).toBe(true);
-  });
-
-  it('move-down button is disabled for the last swatch', async () => {
-    render(PalettePanel, defaultProps());
-
-    await waitFor(() => screen.getByLabelText('Move swatch 3 down'));
-    expect((screen.getByLabelText('Move swatch 3 down') as HTMLButtonElement).disabled).toBe(true);
-  });
-
-  it('move-up emits correct remap_palette mapping (old[1]→0, old[0]→1)', async () => {
-    const onCommand = vi.fn();
-    render(PalettePanel, defaultProps({ onCommand }));
-
-    await waitFor(() => screen.getByLabelText('Move swatch 1 up'));
-    fireEvent.click(screen.getByLabelText('Move swatch 1 up'));
-
-    await waitFor(() => {
-      const remapCall = onCommand.mock.calls.find(([c]) => c.type === 'remap_palette');
-      expect(remapCall).toBeDefined();
-      // Moving index 1 to 0: old[0]→1, old[1]→0, rest unchanged
-      expect(remapCall![0].mapping).toEqual([1, 0, 2, 3]);
     });
   });
 });
@@ -679,5 +600,26 @@ describe('PalettePanel — color pick does not mutate palette', () => {
 
     // The original palette.colors array must be structurally identical after the click
     expect(palette.colors).toEqual(originalColors);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Extract palette
+// ---------------------------------------------------------------------------
+
+describe('PalettePanel — extract', () => {
+  it('renders an Extract button', async () => {
+    render(PalettePanel, defaultProps());
+    await waitFor(() => expect(screen.getByLabelText('Extract palette')).toBeTruthy());
+  });
+
+  it('clicking Extract calls onExtractPalette', async () => {
+    const onExtractPalette = vi.fn();
+    render(PalettePanel, defaultProps({ onExtractPalette }));
+
+    await waitFor(() => screen.getByLabelText('Extract palette'));
+    fireEvent.click(screen.getByLabelText('Extract palette'));
+
+    expect(onExtractPalette).toHaveBeenCalledTimes(1);
   });
 });

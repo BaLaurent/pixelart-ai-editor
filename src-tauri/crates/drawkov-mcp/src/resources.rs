@@ -10,7 +10,6 @@
 //! Every response embeds the current `revision` in `_meta`.
 
 use base64::Engine as _;
-use drawkov_model::settings::FeedbackVerbosity;
 use drawkov_render::{grid_text, preview_png, GridWindow};
 use rmcp::model::{
     AnnotateAble, ListResourcesResult, Meta, RawResource, ReadResourceResult, Resource,
@@ -27,7 +26,7 @@ pub fn list_resources() -> ListResourcesResult {
             .with_title("Text grid of the active frame")
             .with_description(
                 "ASCII/Unicode character grid showing the composited active frame.  \
-                 Windowed to the feedback_verbosity region.",
+                 Always covers the full canvas; downsampled to at most 64×64 cells when larger.",
             )
             .with_mime_type("text/plain")
             .no_annotation(),
@@ -87,16 +86,9 @@ pub fn read_resource(
 // ─── Individual resource readers ─────────────────────────────────────────────
 
 fn read_grid(state: &DrawkovMcp) -> Result<ReadResourceResult, rmcp::ErrorData> {
-    let win = match state.settings.feedback_verbosity {
-        FeedbackVerbosity::Full => GridWindow {
-            x: 0,
-            y: 0,
-            w: 64,
-            h: 64,
-        },
-        _ => GridWindow::default(),
-    };
+    // Always span the full canvas; the grid renderer downsamples if needed.
     let doc = state.doc.document_owned();
+    let win = GridWindow { x: 0, y: 0, w: doc.width, h: doc.height };
     let revision = state.doc.revision();
     let text = grid_text(&doc, revision, win);
     let meta = revision_meta(revision);
@@ -319,7 +311,6 @@ mod tests {
             Arc::new(drawkov_security::ConsentStore::new()),
             Arc::new(drawkov_security::RateLimiter::new()),
             Arc::new(parking_lot::RwLock::new(token)),
-            drawkov_model::Settings::default(),
         )
     }
 

@@ -10,6 +10,12 @@
 //!
 //! `MoveSelection` changes both pixels and `editor.selection`, so it uses
 //! `Patch::Compound` to atomically capture both sides.
+//!
+//! ## Paste — compound patch
+//!
+//! `Paste` changes both pixels and `editor.selection` (the pasted region becomes
+//! the new active selection), so it likewise uses `Patch::Compound`. Undo of a
+//! paste atomically restores both the drawn pixels and the prior selection state.
 
 use crate::history::{MetaPatch, Patch, PixelPatch};
 use crate::ops::pixels::{get_cel_buffer_linked, read_pixel_at_linked};
@@ -62,12 +68,13 @@ pub fn apply_select_mask(
     Ok(set_selection(editor, new_sel))
 }
 
-/// Replace the active selection, returning `(inv, dir, 0)` selection patches.
+/// Replace the active selection, returning `(inv, dir, n)` where `n` is the new pixel count.
 fn set_selection(editor: &mut EditorState, new_sel: SelectionRegion) -> (Patch, Patch, u64) {
+    let n = new_sel.pixels.len() as u64;
     let inv = Patch::meta(MetaPatch::selection(editor.selection.clone()));
     editor.selection = Some(new_sel.clone());
     let dir = Patch::meta(MetaPatch::selection(Some(new_sel)));
-    (inv, dir, 0)
+    (inv, dir, n)
 }
 
 // ─── ClearSelection ──────────────────────────────────────────────────────────
@@ -77,10 +84,11 @@ pub fn apply_clear_selection(
     _doc: &Document,
     editor: &mut EditorState,
 ) -> Result<(Patch, Patch, u64), CoreError> {
+    let n = editor.selection.as_ref().map_or(0, |s| s.pixels.len()) as u64;
     let inv = Patch::meta(MetaPatch::selection(editor.selection.clone()));
     editor.selection = None;
     let dir = Patch::meta(MetaPatch::selection(None));
-    Ok((inv, dir, 0))
+    Ok((inv, dir, n))
 }
 
 // ─── MoveSelection ─────────────────────────────────────────────────────────
@@ -472,10 +480,12 @@ pub fn apply_copy(
 /// Paste clipboard at `at` (or centre of canvas if `None`).
 pub fn apply_paste(
     doc: &mut Document,
-    editor: &EditorState,
+    editor: &mut EditorState,
     at: Option<drawkov_model::Coord>,
     layer: Option<usize>,
 ) -> Result<(Patch, Patch, u64), CoreError> {
+    let old_sel = editor.selection.clone();
+
     let clip = editor
         .clipboard
         .as_ref()
@@ -512,6 +522,7 @@ pub fn apply_paste(
             }
         }
     }
+    // NLL: `clip` borrow of `editor.clipboard` ends here; `editor.selection` is mutable below.
 
     let old_pixels: Vec<(u32, u32, [u8; 4])> = writes
         .iter()
@@ -525,18 +536,27 @@ pub fn apply_paste(
         }
     }
 
+    // The pasted region becomes the new active selection.
+    let pasted: BTreeSet<(u32, u32)> = writes.iter().map(|&(x, y, _)| (x, y)).collect();
+    let new_sel = SelectionRegion { layer_idx, pixels: pasted };
+    editor.selection = Some(new_sel.clone());
+
     let affected = writes.len() as u64;
-    let inv = Patch::Pixel(PixelPatch {
+    let inv_pp = PixelPatch {
         layer_idx,
         frame_idx,
         pixels: old_pixels,
-    });
-    let dir = Patch::Pixel(PixelPatch {
+    };
+    let dir_pp = PixelPatch {
         layer_idx,
         frame_idx,
         pixels: writes,
-    });
-    Ok((inv, dir, affected))
+    };
+    Ok((
+        Patch::compound(inv_pp, MetaPatch::selection(old_sel)),
+        Patch::compound(dir_pp, MetaPatch::selection(Some(new_sel))),
+        affected,
+    ))
 }
 
 // ─── DeleteSelection ───────────────────────────────────────────────────────
@@ -854,7 +874,7 @@ mod tests {
         .unwrap();
         apply_copy(&doc, &mut editor).unwrap();
         // Paste at (5,5).
-        apply_paste(&mut doc, &editor, Some(Coord { x: 5, y: 5 }), None).unwrap();
+        apply_paste(&mut doc, &mut editor, Some(Coord { x: 5, y: 5 }), None).unwrap();
         assert_eq!(doc.cels[0].buffer.get(5, 5), Some([5, 6, 7, 255]));
     }
 
@@ -862,9 +882,9 @@ mod tests {
     #[test]
     fn paste_empty_clipboard_error() {
         let mut doc = make_rgba_doc(8, 8);
-        let editor = EditorState::default();
+        let mut editor = EditorState::default();
         assert!(matches!(
-            apply_paste(&mut doc, &editor, None, None),
+            apply_paste(&mut doc, &mut editor, None, None),
             Err(CoreError::InvalidParams(_))
         ));
     }
@@ -1087,6 +1107,186 @@ mod tests {
             apply_scale_selection(&mut doc, &mut editor, Coord { x: 0, y: 0 }, 0, 1),
             Err(CoreError::InvalidParams(_))
         ));
+    }
+
+    // TC-SEL-P4a: SelectRegion reports real affected count (P4 fix).
+    #[test]
+    fn select_region_reports_affected_count() {
+        let doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        // 3×3 = 9 pixels.
+        let (_, _, n) = apply_select_region(
+            &doc,
+            &mut editor,
+            None,
+            Coord { x: 1, y: 1 },
+            Coord { x: 3, y: 3 },
+        )
+        .unwrap();
+        assert_eq!(n, 9, "3×3 selection should report 9 affected pixels");
+    }
+
+    // TC-SEL-P4b: SelectMask reports real affected count (P4 fix).
+    #[test]
+    fn select_mask_reports_affected_count() {
+        let doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        let (_, _, n) = apply_select_mask(
+            &doc,
+            &mut editor,
+            None,
+            vec![
+                Coord { x: 0, y: 0 },
+                Coord { x: 1, y: 1 },
+                Coord { x: 2, y: 2 },
+            ],
+        )
+        .unwrap();
+        assert_eq!(n, 3, "3-pixel mask should report 3 affected");
+    }
+
+    // TC-SEL-P4c: ClearSelection reports prior pixel count; 0 when nothing selected (P4 fix).
+    #[test]
+    fn clear_selection_reports_prior_count() {
+        let doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        // Select a 2×2 region (4 pixels), then clear.
+        apply_select_region(
+            &doc,
+            &mut editor,
+            None,
+            Coord { x: 0, y: 0 },
+            Coord { x: 1, y: 1 },
+        )
+        .unwrap();
+        let (_, _, n) = apply_clear_selection(&doc, &mut editor).unwrap();
+        assert_eq!(n, 4, "clearing a 2×2 selection should report 4 affected");
+        // Clearing an already-empty selection reports 0.
+        let (_, _, n2) = apply_clear_selection(&doc, &mut editor).unwrap();
+        assert_eq!(n2, 0, "clearing no selection should report 0 affected");
+    }
+
+    // TC-SEL-P5a: Paste sets the active selection to the pasted region (P5 fix).
+    #[test]
+    fn paste_sets_active_selection() {
+        let mut doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        // Paint a 2×1 region, copy it.
+        paint(&mut doc, 1, 1, 11, 22, 33);
+        paint(&mut doc, 2, 1, 44, 55, 66);
+        apply_select_region(
+            &doc,
+            &mut editor,
+            None,
+            Coord { x: 1, y: 1 },
+            Coord { x: 2, y: 1 },
+        )
+        .unwrap();
+        apply_copy(&doc, &mut editor).unwrap();
+        // Clear selection so paste has to set it from scratch.
+        apply_clear_selection(&doc, &mut editor).unwrap();
+        assert!(editor.selection.is_none());
+        // Paste at (4, 4).
+        apply_paste(&mut doc, &mut editor, Some(Coord { x: 4, y: 4 }), None).unwrap();
+        // Selection must contain exactly the two pasted pixels.
+        let sel = editor.selection.as_ref().expect("paste must set selection");
+        assert!(sel.contains(4, 4), "pasted pixel (4,4) must be selected");
+        assert!(sel.contains(5, 4), "pasted pixel (5,4) must be selected");
+        assert_eq!(sel.pixels.len(), 2, "exactly 2 pixels selected after paste");
+    }
+
+    // TC-SEL-P5b: Paste undo atomically restores pixels and prior selection (P5 fix).
+    #[test]
+    fn paste_invertible_restores_pixels_and_selection() {
+        let mut doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        // Paint a 1×1 pixel, copy it.
+        paint(&mut doc, 0, 0, 77, 88, 99);
+        apply_select_region(
+            &doc,
+            &mut editor,
+            None,
+            Coord { x: 0, y: 0 },
+            Coord { x: 0, y: 0 },
+        )
+        .unwrap();
+        apply_copy(&doc, &mut editor).unwrap();
+        // Establish a specific prior selection.
+        apply_select_region(
+            &doc,
+            &mut editor,
+            None,
+            Coord { x: 3, y: 3 },
+            Coord { x: 3, y: 3 },
+        )
+        .unwrap();
+        let prior_sel_bounds = editor.selection.as_ref().unwrap().bounds();
+        // Paste at (6, 6).
+        let (inv, _, _) =
+            apply_paste(&mut doc, &mut editor, Some(Coord { x: 6, y: 6 }), None).unwrap();
+        assert_eq!(doc.cels[0].buffer.get(6, 6), Some([77, 88, 99, 255]));
+        assert!(editor.selection.as_ref().unwrap().contains(6, 6));
+        // Undo: pixels and selection both restored.
+        apply_history_patch(&mut doc, &mut editor, &inv).unwrap();
+        assert_eq!(
+            doc.cels[0].buffer.get(6, 6),
+            None,
+            "pasted pixel should be cleared after undo"
+        );
+        assert_eq!(
+            editor.selection.as_ref().map(|s| s.bounds()),
+            Some(prior_sel_bounds),
+            "prior selection restored after undo"
+        );
+    }
+
+    // TC-SEL-P6: ScaleSelection undo restores canvas byte-for-byte including neighbour pixels (P6).
+    //
+    // Verifies that when a rectangular selection contains multiple distinct pixels
+    // (the "source" and a "neighbour" inside the same rect), scale_selection's
+    // inverse patch fully restores the original state.
+    #[test]
+    fn scale_selection_undo_restores_neighbour_pixels() {
+        let mut doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        // Two distinct pixels inside the selection rect (source + neighbour).
+        paint(&mut doc, 1, 1, 200, 50, 10);
+        paint(&mut doc, 2, 2, 30, 40, 50);
+        // A pixel outside the selection rect — must be untouched.
+        paint(&mut doc, 5, 5, 99, 11, 22);
+        // Select the 2×2 rect encompassing both inner pixels.
+        apply_select_region(
+            &doc,
+            &mut editor,
+            None,
+            Coord { x: 1, y: 1 },
+            Coord { x: 2, y: 2 },
+        )
+        .unwrap();
+        // Capture pixel values before scale.
+        let pre_1_1 = doc.cels[0].buffer.get(1, 1);
+        let pre_2_2 = doc.cels[0].buffer.get(2, 2);
+        let pre_5_5 = doc.cels[0].buffer.get(5, 5);
+        // Scale selection to 3×3 at origin (1,1) — erases both inner pixels, stamps resampled result.
+        let (inv, _, _) =
+            apply_scale_selection(&mut doc, &mut editor, Coord { x: 1, y: 1 }, 3, 3).unwrap();
+        // After scale the region has changed.
+        assert_ne!(
+            doc.cels[0].buffer.get(2, 2), pre_2_2,
+            "neighbour pixel should be overwritten by scale"
+        );
+        // Apply inverse patch (undo).
+        apply_history_patch(&mut doc, &mut editor, &inv).unwrap();
+        // Byte-for-byte restoration.
+        assert_eq!(doc.cels[0].buffer.get(1, 1), pre_1_1, "source pixel (1,1) restored");
+        assert_eq!(doc.cels[0].buffer.get(2, 2), pre_2_2, "neighbour pixel (2,2) restored");
+        assert_eq!(doc.cels[0].buffer.get(5, 5), pre_5_5, "untouched pixel (5,5) unchanged");
+        // Selection restored to the original 2×2 region.
+        assert_eq!(
+            editor.selection.as_ref().unwrap().bounds(),
+            Some((1, 1, 2, 2)),
+            "selection bounds restored after undo"
+        );
     }
 
 }

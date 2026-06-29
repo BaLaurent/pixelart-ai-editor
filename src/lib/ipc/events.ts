@@ -13,7 +13,7 @@ import {
   EVT_AUDIT_APPENDED,
 } from '$lib/contract';
 import { doc } from '$lib/store/document.svelte.js';
-import { pixelCache, setCel, applyDirtyRect } from '$lib/store/pixelCache.svelte.js';
+import { pixelCache, celKey, applyDirtyRect } from '$lib/store/pixelCache.svelte.js';
 import { selection } from '$lib/store/selection.svelte.js';
 import { governance } from '$lib/store/governance.svelte.js';
 import type { AuditEntry, ConsentRequest } from '$lib/panels/governance/types.js';
@@ -118,18 +118,25 @@ export async function refreshDocument(): Promise<void> {
 }
 
 /**
- * Fetch all cel pixel data and populate the pixel cache.
+ * Rebuild the pixel cache from the backend's cel data, dropping any cels left
+ * over from a previously open document.
  * Call after `refreshDocument()` completes so that `doc.layers`/`doc.frames`
  * are populated.
  */
 export async function loadAllCels(): Promise<void> {
   const { layers, frames } = doc;
+  // Rebuild the cache from scratch into a fresh Map so cels keyed by a
+  // previously open document's layer ids cannot linger. Otherwise palette
+  // extraction (and any other whole-cache consumer) would see pixels from the
+  // document we just closed — e.g. Extract after File > New returned the old
+  // image's colors.
+  const next = new Map<string, Uint8Array>();
   for (let i = 0; i < layers.length; i++) {
     for (const frame of frames) {
       const raw = await getCelPixels(i, frame.index);
-      setCel(layers[i].id, frame.index, new Uint8Array(raw));
+      next.set(celKey(layers[i].id, frame.index), new Uint8Array(raw));
     }
   }
-  // Trigger reactivity by reassigning cels reference after bulk load.
-  pixelCache.cels = new Map(pixelCache.cels);
+  // One assignment publishes the fully rebuilt cache (and triggers reactivity).
+  pixelCache.cels = next;
 }

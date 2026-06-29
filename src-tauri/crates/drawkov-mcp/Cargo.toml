@@ -9,6 +9,7 @@ drawkov-model   = { path = "../drawkov-model" }
 drawkov-render  = { path = "../drawkov-render" }
 drawkov-security = { path = "../drawkov-security" }
 drawkov-macros  = { path = "../drawkov-macros" }
+drawkov-format-native = { path = "../drawkov-format-native" }
 
 rmcp        = { workspace = true }
 axum        = { workspace = true }

@@ -89,7 +89,7 @@ impl DrawkovMcp {
     /// Insert a blank frame.
     #[tool(
         name = "add_frame",
-        description = "Insert a blank frame at or after the given index."
+        description = "Insert a BLANK frame (empty cels on every layer) at or after the given index. Static content does NOT carry over — use duplicate_frame to keep existing art across animation frames."
     )]
     pub async fn add_frame_tool(
         &self,
@@ -139,7 +139,7 @@ impl DrawkovMcp {
     }
 
     /// Duplicate a frame.
-    #[tool(name = "duplicate_frame", description = "Duplicate a frame.")]
+    #[tool(name = "duplicate_frame", description = "Duplicate a frame, deep-copying all cels. Use this (not add_frame) to carry existing art across animation frames.")]
     pub async fn duplicate_frame_tool(
         &self,
         params: Parameters<DuplicateFrameParams>,

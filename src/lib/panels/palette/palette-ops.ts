@@ -7,55 +7,6 @@ import type { Color, Command, PaletteInfo } from '$lib/contract';
 import type { FileIntent, FileIntentFormat } from './types';
 
 // ---------------------------------------------------------------------------
-// Reorder
-// ---------------------------------------------------------------------------
-
-/**
- * Produce a new colors array with the entry at `from` moved to `to`.
- * Returns the input unchanged when indices are equal or out of range.
- * Pure — does not mutate the input array.
- */
-export function reorderPalette(
-  colors: [number, number, number, number][],
-  from: number,
-  to: number,
-): [number, number, number, number][] {
-  if (
-    from === to ||
-    from < 0 || to < 0 ||
-    from >= colors.length || to >= colors.length
-  ) {
-    return colors;
-  }
-  const result = [...colors];
-  const [item] = result.splice(from, 1);
-  result.splice(to, 0, item);
-  return result;
-}
-
-/**
- * Build the `RemapPalette.mapping` array for a single move operation.
- * `mapping[oldIndex] = newIndex` for every entry in the palette.
- *
- * This tells the engine how to re-map existing pixel references when the
- * palette slot order changes.
- */
-export function buildReorderMapping(paletteSize: number, from: number, to: number): number[] {
-  const mapping = Array.from({ length: paletteSize }, (_, i) => i);
-  if (from === to) return mapping;
-  if (from < to) {
-    // items between (from, to] shift down by one
-    mapping[from] = to;
-    for (let i = from + 1; i <= to; i++) mapping[i] = i - 1;
-  } else {
-    // items between [to, from) shift up by one
-    mapping[from] = to;
-    for (let i = to; i < from; i++) mapping[i] = i + 1;
-  }
-  return mapping;
-}
-
-// ---------------------------------------------------------------------------
 // Command builders — typed against the contract's discriminated union
 // ---------------------------------------------------------------------------
 
@@ -114,6 +65,55 @@ export function generatePiecewiseGradient(
       Math.round(a[3] + (b[3] - a[3]) * localT),
     ] as [number, number, number, number];
   });
+}
+
+// ---------------------------------------------------------------------------
+// Extract palette from canvas pixels
+// ---------------------------------------------------------------------------
+
+/**
+ * Scan flat RGBA8 cel buffers and return the unique opaque colors used,
+ * ordered by descending pixel frequency (ties broken by first appearance),
+ * capped at `max` entries.
+ *
+ * Fully transparent pixels (alpha === 0) are skipped. Pure — no side effects,
+ * so it is unit-testable without a DOM or renderer.
+ *
+ * @param cels  Iterable of flat RGBA8 buffers (length a multiple of 4).
+ * @param max   Maximum number of colors to return (default 256).
+ */
+export function extractPaletteColors(
+  cels: Iterable<Uint8Array>,
+  max = 256,
+): [number, number, number, number][] {
+  if (max <= 0) return [];
+  // packed 0xRRGGBBAA key → quad + frequency + first-seen order
+  const seen = new Map<
+    number,
+    { quad: [number, number, number, number]; count: number; order: number }
+  >();
+  let order = 0;
+  for (const buf of cels) {
+    const n = buf.length - (buf.length % 4);
+    for (let i = 0; i < n; i += 4) {
+      const a = buf[i + 3];
+      if (a === 0) continue; // skip fully transparent pixels
+      const r = buf[i];
+      const g = buf[i + 1];
+      const b = buf[i + 2];
+      const key = ((r << 24) | (g << 16) | (b << 8) | a) >>> 0;
+      const hit = seen.get(key);
+      if (hit) {
+        hit.count++;
+      } else {
+        seen.set(key, { quad: [r, g, b, a], count: 1, order: order++ });
+      }
+    }
+  }
+  return [...seen.values()]
+    .sort((x, y) => y.count - x.count || x.order - y.order)
+    .slice(0, max)
+    .map((e) => e.quad);
 }
 
 // ---------------------------------------------------------------------------

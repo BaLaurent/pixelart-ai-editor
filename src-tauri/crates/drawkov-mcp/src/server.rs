@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use parking_lot::{Mutex, RwLock};
 
-use drawkov_model::{AuditEntry, AuditKind, AuditSink, CommandSink, DocRead, MacroDef, Settings};
+use drawkov_model::{AuditEntry, AuditKind, AuditSink, CommandSink, DocRead, MacroDef};
 use drawkov_security::{ConsentStore, RateLimiter, Token};
 use rmcp::{
     handler::server::{router::prompt::PromptRouter, router::tool::ToolRouter},
@@ -39,8 +39,6 @@ pub struct DrawkovMcp {
     pub(crate) rate: Arc<RateLimiter>,
     /// Active bearer token (guarded for rotation).
     pub(crate) token: Arc<RwLock<Token>>,
-    /// Application settings snapshot.
-    pub(crate) settings: Settings,
     /// In-memory macro store (keyed by name).
     pub(crate) macro_store: Arc<Mutex<HashMap<String, MacroDef>>>,
     /// Peers subscribed to resource-update notifications.
@@ -64,7 +62,6 @@ impl DrawkovMcp {
         consent: Arc<ConsentStore>,
         rate: Arc<RateLimiter>,
         token: Arc<RwLock<Token>>,
-        settings: Settings,
     ) -> Self {
         // Router functions are pub(crate); no marker trait import needed.
 
@@ -73,7 +70,8 @@ impl DrawkovMcp {
             + DrawkovMcp::anim_router()
             + DrawkovMcp::palette_router()
             + DrawkovMcp::macro_router()
-            + DrawkovMcp::export_router();
+            + DrawkovMcp::export_router()
+            + DrawkovMcp::selection_router();
 
         let prompt_router = crate::prompt::build_prompt_router();
 
@@ -84,7 +82,6 @@ impl DrawkovMcp {
             consent,
             rate,
             token,
-            settings,
             macro_store: Arc::new(Mutex::new(HashMap::new())),
             subscribers: Arc::new(Mutex::new(Vec::new())),
             tool_router,
@@ -182,8 +179,11 @@ impl ServerHandler for DrawkovMcp {
         ServerInfo::new(capabilities)
             .with_server_info(server_info)
             .with_instructions(
-                "Use draw_* tools for pixel operations.  Always batch pixels with \
-                 set_pixels. Read resources canvas://grid, canvas://preview.png, \
+                "Draw directly on the canvas with brush_stroke (the pencil), draw_line/rect/\
+                 ellipse/curve and fill_bucket; use set_pixels for deliberately-placed pixel \
+                 art and selection/blit (select_region, copy, paste, move_selection) to reuse \
+                 regions. import_image is only for genuine external raster assets (it adds a \
+                 layer per call). Read resources canvas://grid, canvas://preview.png, \
                  canvas://layers, canvas://frames, canvas://palette for current state.",
             )
     }
@@ -268,9 +268,8 @@ mod tests {
             consent: Arc<ConsentStore>,
             rate: Arc<RateLimiter>,
             token: Arc<RwLock<Token>>,
-            settings: Settings,
         ) -> DrawkovMcp {
-            DrawkovMcp::new(sink, doc, audit, consent, rate, token, settings)
+            DrawkovMcp::new(sink, doc, audit, consent, rate, token)
         }
         let _ = accepts_no_path;
     }

@@ -24,9 +24,9 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: mockListen }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke }));
 
 // ---- imports after mocks ---------------------------------------------------
-import { registerEventListeners } from './events.js';
+import { registerEventListeners, loadAllCels } from './events.js';
 import { doc } from '$lib/store/document.svelte.js';
-import { pixelCache } from '$lib/store/pixelCache.svelte.js';
+import { pixelCache, celKey } from '$lib/store/pixelCache.svelte.js';
 import { selection } from '$lib/store/selection.svelte.js';
 import { governance } from '$lib/store/governance.svelte.js';
 import {
@@ -155,6 +155,27 @@ describe('EVT_DOC_UPDATED', () => {
     await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 42 } });
     expect(selection.active).toBe(true);
     expect(selection.mask).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('loadAllCels', () => {
+  it('rebuilds the cache, dropping cels from a previously open document', async () => {
+    // Stale cel from a previous document A — its layer id is gone after a swap.
+    pixelCache.cels.set(celKey('A-layer', 0), new Uint8Array([255, 0, 0, 255]));
+
+    // Switch to document B: one layer, one frame.
+    doc.layers = [
+      { id: 'B-layer', z_order: 0, name: 'L0', opacity: 1, blend_mode: 'normal', visible: true, locked: false, group_id: null },
+    ];
+    doc.frames = [{ id: 'f0', index: 0, duration_ms: 100 }];
+
+    await loadAllCels();
+
+    // The previous document's cel must not survive the reload…
+    expect(pixelCache.cels.has(celKey('A-layer', 0))).toBe(false);
+    // …and the new document's cel is populated.
+    expect(pixelCache.cels.has(celKey('B-layer', 0))).toBe(true);
   });
 });
 

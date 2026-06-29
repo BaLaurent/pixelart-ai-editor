@@ -489,6 +489,17 @@ pub const EXPECTED_TOOLS: &[&str] = &[
     "export_png",
     "export_gif",
     "export_spritesheet",
+    "select_region",
+    "select_mask",
+    "move_selection",
+    "copy",
+    "paste",
+    "delete_selection",
+    "clear_selection",
+    "transform_selection",
+    "scale_selection",
+    "import_image",
+    "brush_stroke",
 ];
 
 /// Expected MCP resource URIs.

@@ -162,7 +162,6 @@ fn start_mcp_server(state: &AppState) -> Result<ServerStatus, IpcError> {
         Arc::clone(&state.consent),
         Arc::clone(&state.rate),
         Arc::clone(&token_arc),
-        settings,
     );
 
     let router = build_service(mcp, McpConfig { port });

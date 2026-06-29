@@ -28,7 +28,7 @@ pub struct PixelEntry {
 }
 
 /// Rigid / reflective transform op applied to the active selection.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TransformOp {
     FlipH,
@@ -260,7 +260,7 @@ pub enum Command {
     /// fits / clips the source image before submitting). A new layer is inserted
     /// above `above` (top of the stack when `None`) and `buffer` is placed on its
     /// `frame` cel (active frame when `None`). Applied as one atomic, undoable
-    /// command. Constructed only by the native import path, never from JS.
+    /// command. Constructed by the native import path and the MCP `import_image` tool.
     ImportLayer {
         /// New layer name; `None` = the core assigns a default name.
         name: Option<String>,

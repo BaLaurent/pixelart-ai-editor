@@ -11,6 +11,7 @@ use rmcp::{
 };
 
 use crate::{error::core_to_mcp, server::DrawkovMcp};
+use crate::tools::brush::{self, BrushPattern, DitherOpts};
 
 // ─── Extension marker ────────────────────────────────────────────────────────
 
@@ -38,7 +39,9 @@ pub struct DrawPixelParams {
     /// Target frame index; defaults to the active frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<usize>,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub x: u32,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub y: u32,
     /// Color string: "#rrggbbaa" (RGBA) or decimal index (indexed).
     pub color: String,
@@ -50,9 +53,13 @@ pub struct DrawLineParams {
     /// Target frame index; defaults to the active frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<usize>,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub from_x: u32,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub from_y: u32,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub to_x: u32,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub to_y: u32,
     pub color: String,
 }
@@ -63,9 +70,13 @@ pub struct DrawRectParams {
     /// Target frame index; defaults to the active frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<usize>,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub from_x: u32,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub from_y: u32,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub to_x: u32,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub to_y: u32,
     pub color: String,
     pub filled: bool,
@@ -77,9 +88,13 @@ pub struct DrawEllipseParams {
     /// Target frame index; defaults to the active frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<usize>,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub center_x: u32,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub center_y: u32,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub rx: u32,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub ry: u32,
     pub color: String,
     pub filled: bool,
@@ -87,7 +102,9 @@ pub struct DrawEllipseParams {
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct PointParam {
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub x: u32,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub y: u32,
 }
 
@@ -108,7 +125,9 @@ pub struct FillBucketParams {
     /// Target frame index; defaults to the active frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<usize>,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub x: u32,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub y: u32,
     pub color: String,
 }
@@ -119,7 +138,9 @@ pub struct EraseParams {
     /// Target frame index; defaults to the active frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<usize>,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub x: u32,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub y: u32,
 }
 
@@ -133,7 +154,9 @@ pub struct ClearLayerParams {
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct PixelEntryParam {
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub x: u32,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub y: u32,
     pub color: String,
 }
@@ -155,10 +178,41 @@ pub struct GetPixelsParams {
     /// Target frame index; defaults to the active frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<usize>,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub x: u32,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub y: u32,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub w: u32,
+    #[serde(deserialize_with = "crate::tools::coords::de_u32")]
     pub h: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct BrushStrokeParams {
+    /// Target layer index; `None` = active layer.
+    pub layer: Option<usize>,
+    /// Target frame index; defaults to the active frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<usize>,
+    /// Stroke path; consecutive points are joined with a straight (Bresenham) segment.
+    pub points: Vec<PointParam>,
+    pub color: String,
+    /// Brush radius. 1 = single pixel, 2 = small circle, etc. Default 1.
+    #[serde(default, deserialize_with = "crate::tools::coords::de_opt_u32", skip_serializing_if = "Option::is_none")]
+    pub size: Option<u32>,
+    /// Optional dither pattern; when set, the brush paints only the pattern's cells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<BrushPattern>,
+    /// Pattern repeat period in pixels (>= 1, default 2).
+    #[serde(default, deserialize_with = "crate::tools::coords::de_opt_u32", skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<u32>,
+    /// Pattern band width in pixels (clamped to [1, spacing], default 1).
+    #[serde(default, deserialize_with = "crate::tools::coords::de_opt_u32", skip_serializing_if = "Option::is_none")]
+    pub thickness: Option<u32>,
+    /// Invert the pattern mask (paint the cells it would otherwise skip).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invert: Option<bool>,
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -539,7 +593,15 @@ impl DrawkovMcp {
             .submit(Actor::Ai(client_id), cmd, p.expected_revision)
             .map_err(|e| core_to_mcp(&e))?;
         self.notify_all_canvas();
-        ok_json(&receipt)
+        let requested = p.pixels.len() as u64;
+        let clipped = requested.saturating_sub(receipt.affected);
+        ok_json(&serde_json::json!({
+            "revision": receipt.revision,
+            "affected": receipt.affected,
+            "history_id": receipt.history_id,
+            "requested": requested,
+            "clipped": clipped,
+        }))
     }
 
     /// Read a rectangular region of the composited canvas (read-only).
@@ -580,6 +642,81 @@ impl DrawkovMcp {
         Ok(CallToolResult::success(vec![Content::text(
             result.to_string(),
         )]))
+    }
+
+    /// Paint a freehand / poly-line brush stroke — the AI's pencil.
+    #[tool(
+        name = "brush_stroke",
+        description = "Paint a freehand/poly-line brush stroke with a size and optional dither pattern — \
+                       the canvas pencil. Stamps a circular brush along the path and commits one set_pixels \
+                       (one undo step). Draw directly here instead of computing pixels externally."
+    )]
+    pub async fn brush_stroke_tool(
+        &self,
+        params: Parameters<BrushStrokeParams>,
+        peer: Peer<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let p = &params.0;
+        let client_id = DrawkovMcp::client_id(&peer);
+        self.audit_tool(
+            &client_id,
+            "brush_stroke",
+            serde_json::json!({
+                "points": p.points.len(),
+                "size": p.size,
+                "pattern": p.pattern,
+                "layer": p.layer,
+                "frame": p.frame,
+            }),
+        );
+        if p.points.is_empty() {
+            return Err(rmcp::ErrorData::invalid_params(
+                "brush_stroke requires at least one point",
+                None,
+            ));
+        }
+        let color = parse_color_for(&*self.doc, &p.color)?;
+        let info = self.doc.info();
+        let dither = p.pattern.map(|pattern| {
+            let spacing = p.spacing.unwrap_or(2).max(1);
+            let thickness = p.thickness.unwrap_or(1).clamp(1, spacing);
+            DitherOpts {
+                pattern,
+                spacing,
+                thickness,
+                invert: p.invert.unwrap_or(false),
+            }
+        });
+        let points: Vec<Coord> = p.points.iter().map(|pt| Coord { x: pt.x, y: pt.y }).collect();
+        let coords =
+            brush::stroke_pixels(&points, p.size.unwrap_or(1), dither.as_ref(), info.width, info.height);
+        if coords.is_empty() {
+            return Err(rmcp::ErrorData::invalid_params(
+                "brush_stroke produced no in-bounds pixels",
+                None,
+            ));
+        }
+        if coords.len() > 100_000 {
+            return Err(rmcp::ErrorData::invalid_params(
+                format!(
+                    "brush_stroke covers {} pixels (max 100000); split the stroke",
+                    coords.len()
+                ),
+                None,
+            ));
+        }
+        let pixels: Vec<PixelEntry> = coords.into_iter().map(|at| PixelEntry { at, color }).collect();
+        let cmd = Command::SetPixels {
+            layer: p.layer,
+            frame: p.frame,
+            pixels,
+        };
+        let receipt = self
+            .sink
+            .submit(Actor::Ai(client_id), cmd, None)
+            .map_err(|e| core_to_mcp(&e))?;
+        self.notify_all_canvas();
+        ok_json(&receipt)
     }
 }
 

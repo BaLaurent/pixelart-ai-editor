@@ -43,10 +43,15 @@
 //! The token alphabet is `A..=Z`, `a..=z`, `0..=9` (62 slots); colours beyond
 //! 62 unique entries render as `*` and are omitted from the legend.
 //!
-//! # Hard cap
+//! # Hard cap and downsampling
 //!
-//! Maximum window size is **64 × 64** pixels.  Larger requests are silently
-//! clamped; the header always reflects the clamped dimensions.
+//! The output grid is always at most **64 × 64** cells.  When the requested window
+//! exceeds this in either dimension, the window is **block-downsampled**: an integer
+//! `scale = ceil(max(w, h) / 64)` maps each output cell to a `scale × scale` block of
+//! source pixels; the cell takes the first non-transparent pixel found in the block
+//! (row-major).  The header reports `src=<w>x<h> scale=<n>` so consumers know the
+//! mapping.  Windows already within 64 × 64 are rendered 1:1, identical to the
+//! previous behaviour.
 
 use std::collections::BTreeMap;
 
@@ -64,9 +69,9 @@ pub struct GridWindow {
     pub x: u32,
     /// Top edge, in canvas pixels.
     pub y: u32,
-    /// Width of the window; clamped to [`GRID_CAP`].
+    /// Width of the window; downsampled when this exceeds [`GRID_CAP`].
     pub w: u32,
-    /// Height of the window; clamped to [`GRID_CAP`].
+    /// Height of the window; downsampled when this exceeds [`GRID_CAP`].
     pub h: u32,
 }
 
@@ -88,21 +93,30 @@ impl Default for GridWindow {
 
 /// Render the composited active frame as grid text within `win`.
 ///
-/// Window dimensions are silently clamped to [`GRID_CAP`] × [`GRID_CAP`].
-/// Out-of-bounds pixels (window extends past canvas edge) are treated as
-/// transparent.
+/// When the window fits within [`GRID_CAP`] × [`GRID_CAP`], pixels are rendered 1:1.
+/// When the window is larger, it is block-downsampled so the output always fits within
+/// [`GRID_CAP`] × [`GRID_CAP`]; the header reports `src=` and `scale=`.
+/// Out-of-bounds pixels (window extends past canvas edge) are treated as transparent.
 pub fn grid_text(document: &Document, revision: Revision, win: GridWindow) -> String {
-    // Clamp to hard cap.
-    let win_w = win.w.min(GRID_CAP);
-    let win_h = win.h.min(GRID_CAP);
+    // Compute scale factor: when the window exceeds GRID_CAP in either dimension,
+    // block-downsample so the output fits within GRID_CAP × GRID_CAP.
+    let scale = if win.w <= GRID_CAP && win.h <= GRID_CAP {
+        1u32
+    } else {
+        // ceil(max(w, h) / GRID_CAP)
+        (win.w.max(win.h) + GRID_CAP - 1) / GRID_CAP
+    };
+    // Output dimensions after downsampling (ceil ensures all source pixels are covered).
+    let out_w = (win.w + scale - 1) / scale;
+    let out_h = (win.h + scale - 1) / scale;
 
     // Composite the active frame.
     let frame_idx = document.active_frame;
     let img = composite_frame_raw(document, frame_idx);
 
     match document.color_mode {
-        ColorMode::Rgba => grid_text_rgba(&img, win, win_w, win_h, revision),
-        ColorMode::Indexed => grid_text_indexed(document, win, win_w, win_h, revision),
+        ColorMode::Rgba => grid_text_rgba(&img, win, out_w, out_h, scale, revision),
+        ColorMode::Indexed => grid_text_indexed(document, win, out_w, out_h, scale, revision),
     }
 }
 
@@ -111,22 +125,41 @@ pub fn grid_text(document: &Document, revision: Revision, win: GridWindow) -> St
 fn grid_text_rgba(
     img: &image::RgbaImage,
     win: GridWindow,
-    win_w: u32,
-    win_h: u32,
+    out_w: u32,
+    out_h: u32,
+    scale: u32,
     revision: u64,
 ) -> String {
-    // Collect all unique non-transparent RGBA values in the window.
-    let mut color_set: BTreeMap<[u8; 4], ()> = BTreeMap::new();
-    for wy in 0..win_h {
-        for wx in 0..win_w {
-            let cx = win.x + wx;
-            let cy = win.y + wy;
-            if cx < img.width() && cy < img.height() {
-                let px = img.get_pixel(cx, cy).0;
-                if px[3] > 0 {
-                    color_set.insert(px, ());
+    // Build a downsampled pixel grid: one representative RGBA value per output cell.
+    // For scale == 1 this is a 1:1 read; for scale > 1 each cell scans a scale×scale
+    // source block in row-major order and picks the first non-transparent pixel.
+    let mut ds: Vec<Option<[u8; 4]>> = Vec::with_capacity((out_w * out_h) as usize);
+    for out_wy in 0..out_h {
+        for out_wx in 0..out_w {
+            let rep: Option<[u8; 4]> = 'blk: {
+                for by in 0..scale {
+                    for bx in 0..scale {
+                        let sx = win.x + out_wx * scale + bx;
+                        let sy = win.y + out_wy * scale + by;
+                        if sx < img.width() && sy < img.height() {
+                            let px = img.get_pixel(sx, sy).0;
+                            if px[3] > 0 {
+                                break 'blk Some(px);
+                            }
+                        }
+                    }
                 }
-            }
+                None
+            };
+            ds.push(rep);
+        }
+    }
+
+    // Collect unique non-transparent RGBA values from the downsampled grid.
+    let mut color_set: BTreeMap<[u8; 4], ()> = BTreeMap::new();
+    for &rep in &ds {
+        if let Some(px) = rep {
+            color_set.insert(px, ());
         }
     }
 
@@ -134,40 +167,35 @@ fn grid_text_rgba(
     const TOKENS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     let mut color_to_token: BTreeMap<[u8; 4], char> = BTreeMap::new();
     for (i, (color, _)) in color_set.iter().enumerate() {
-        let ch = if i < TOKENS.len() {
-            TOKENS[i] as char
-        } else {
-            '*'
-        };
+        let ch = if i < TOKENS.len() { TOKENS[i] as char } else { '*' };
         color_to_token.insert(*color, ch);
     }
 
-    let mut out = String::with_capacity((win_w as usize + 1) * win_h as usize + 256);
+    let mut out = String::with_capacity((out_w as usize + 1) * out_h as usize + 256);
 
-    // Header.
-    out.push_str(&format!(
-        "GRID w={win_w} h={win_h} x={} y={} rev={revision}\n",
-        win.x, win.y
-    ));
+    // Header: include src= and scale= only when downsampling is active.
+    if scale > 1 {
+        out.push_str(&format!(
+            "GRID w={out_w} h={out_h} x={} y={} src={}x{} scale={scale} rev={revision}\n",
+            win.x, win.y, win.w, win.h
+        ));
+    } else {
+        out.push_str(&format!(
+            "GRID w={out_w} h={out_h} x={} y={} rev={revision}\n",
+            win.x, win.y
+        ));
+    }
 
-    // Pixel rows.
-    for wy in 0..win_h {
-        for wx in 0..win_w {
-            let cx = win.x + wx;
-            let cy = win.y + wy;
-            let ch = if cx < img.width() && cy < img.height() {
-                let px = img.get_pixel(cx, cy).0;
-                if px[3] == 0 {
-                    '.'
-                } else {
-                    *color_to_token.get(&px).unwrap_or(&'*')
-                }
-            } else {
-                '.' // out-of-canvas → transparent
-            };
-            out.push(ch);
+    // Pixel rows from the downsampled grid.
+    for (i, rep) in ds.iter().enumerate() {
+        let ch = match rep {
+            None => '.',
+            Some(px) => *color_to_token.get(px).unwrap_or(&'*'),
+        };
+        out.push(ch);
+        if (i as u32 + 1) % out_w == 0 {
+            out.push('\n');
         }
-        out.push('\n');
     }
 
     // Legend.
@@ -197,22 +225,30 @@ fn grid_text_rgba(
 fn grid_text_indexed(
     document: &drawkov_model::Document,
     win: GridWindow,
-    win_w: u32,
-    win_h: u32,
+    out_w: u32,
+    out_h: u32,
+    scale: u32,
     revision: u64,
 ) -> String {
     let palette = &document.palette.colors;
     // Column width: enough digits for the largest palette index.
     let col_w = col_width(palette.len());
-    let row_stride = win_w as usize * (col_w + 1) + 1; // +1 space separator, +1 newline
+    let row_stride = out_w as usize * (col_w + 1) + 1; // +1 space separator, +1 newline
 
-    let mut out = String::with_capacity(row_stride * win_h as usize + 256);
+    let mut out = String::with_capacity(row_stride * out_h as usize + 256);
 
-    // Header.
-    out.push_str(&format!(
-        "GRID w={win_w} h={win_h} x={} y={} rev={revision} mode=indexed\n",
-        win.x, win.y
-    ));
+    // Header: include src= and scale= only when downsampling is active.
+    if scale > 1 {
+        out.push_str(&format!(
+            "GRID w={out_w} h={out_h} x={} y={} src={}x{} scale={scale} rev={revision} mode=indexed\n",
+            win.x, win.y, win.w, win.h
+        ));
+    } else {
+        out.push_str(&format!(
+            "GRID w={out_w} h={out_h} x={} y={} rev={revision} mode=indexed\n",
+            win.x, win.y
+        ));
+    }
 
     // Build layer/cel lookup for top-wins scan.
     let layer_map: std::collections::HashMap<Uuid, &drawkov_model::Layer> =
@@ -223,7 +259,7 @@ fn grid_text_indexed(
     let frame_idx = document.active_frame;
     let Some(frame) = document.frames.get(frame_idx) else {
         // No frames — emit blank grid.
-        emit_blank_grid(&mut out, win_w, win_h, col_w);
+        emit_blank_grid(&mut out, out_w, out_h, col_w);
         out.push('\n');
         out.push_str("LEGEND\n. transparent\n");
         return out;
@@ -241,20 +277,29 @@ fn grid_text_indexed(
 
     let mut used_indices: BTreeMap<u16, ()> = BTreeMap::new();
 
-    // Pixel rows.
-    for wy in 0..win_h {
-        for wx in 0..win_w {
-            let cx = win.x + wx;
-            let cy = win.y + wy;
-            let cell = indexed_top_pixel(
-                cx,
-                cy,
-                frame.id,
-                &sorted_desc,
-                &layer_map,
-                &cel_by_fl,
-                &cel_by_id,
-            );
+    // Pixel rows: block-sample for scale > 1, 1:1 for scale == 1.
+    for out_wy in 0..out_h {
+        for out_wx in 0..out_w {
+            let cell: Option<u16> = 'blk: {
+                for by in 0..scale {
+                    for bx in 0..scale {
+                        let sx = win.x + out_wx * scale + bx;
+                        let sy = win.y + out_wy * scale + by;
+                        if let Some(idx) = indexed_top_pixel(
+                            sx,
+                            sy,
+                            frame.id,
+                            &sorted_desc,
+                            &layer_map,
+                            &cel_by_fl,
+                            &cel_by_id,
+                        ) {
+                            break 'blk Some(idx);
+                        }
+                    }
+                }
+                None
+            };
             let s = match cell {
                 None => format!("{:>width$}", ".", width = col_w),
                 Some(idx) => {
@@ -262,12 +307,12 @@ fn grid_text_indexed(
                     format!("{:>col_w$}", idx)
                 }
             };
-            if wx == 0 {
+            if out_wx == 0 {
                 // Leading space before first cell to match column width pattern.
                 out.push(' ');
             }
             out.push_str(&s);
-            if wx + 1 < win_w {
+            if out_wx + 1 < out_w {
                 out.push(' ');
             }
         }
@@ -476,9 +521,9 @@ mod tests {
     }
 
     #[test]
-    fn cap_clamps_oversized_window() {
+    fn cap_downsamples_oversized_window() {
         let doc = rgba_doc(None);
-        // Request 100×100 → should be clamped to 64×64.
+        // Request 100×100: scale = ceil(100/64) = 2, output = 50×50.
         let text = grid_text(
             &doc,
             1,
@@ -489,10 +534,18 @@ mod tests {
                 h: 100,
             },
         );
+        let header = &text[..text.find('\n').unwrap()];
         assert!(
-            text.starts_with("GRID w=64 h=64 "),
-            "header must show clamped dims: {}",
-            &text[..50]
+            header.contains("w=50") && header.contains("h=50"),
+            "output dims must be ceil(100/2)=50: {header}"
+        );
+        assert!(
+            header.contains("src=100x100"),
+            "header must report full src dimensions: {header}"
+        );
+        assert!(
+            header.contains("scale=2"),
+            "header must report scale factor: {header}"
         );
     }
 
@@ -546,5 +599,105 @@ mod tests {
                 "out-of-canvas must be '.': {line}"
             );
         }
+    }
+
+    /// Build a 256×256 RGBA document with a distinct opaque pixel in each quadrant.
+    fn big_quad_doc() -> Document {
+        let fid = Uuid::new_v4();
+        let lid = Uuid::new_v4();
+        let mut buf = PixelBuffer::new(256, 256);
+        buf.set(10, 10, [255, 0, 0, 255]); // top-left
+        buf.set(200, 10, [0, 255, 0, 255]); // top-right
+        buf.set(10, 200, [0, 0, 255, 255]); // bottom-left
+        buf.set(200, 200, [255, 255, 0, 255]); // bottom-right
+        Document {
+            id: Uuid::new_v4(),
+            name: "big".into(),
+            width: 256,
+            height: 256,
+            color_mode: ColorMode::Rgba,
+            active_frame: 0,
+            active_layer: 0,
+            layers: vec![Layer {
+                id: lid,
+                z_order: 0,
+                name: "L".into(),
+                opacity: 1.0,
+                blend_mode: drawkov_model::BlendMode::Normal,
+                visible: true,
+                locked: false,
+                group_id: None,
+            }],
+            frames: vec![Frame {
+                id: fid,
+                index: 0,
+                duration_ms: 100,
+            }],
+            tags: vec![],
+            cels: vec![Cel {
+                id: Uuid::new_v4(),
+                frame_id: fid,
+                layer_id: lid,
+                linked_cel_id: None,
+                buffer: buf,
+            }],
+            palette: Palette {
+                id: Uuid::new_v4(),
+                name: "p".into(),
+                indexed: false,
+                colors: vec![],
+            },
+        }
+    }
+
+    #[test]
+    fn downsample_covers_all_four_quadrants() {
+        // 256×256 canvas → scale = ceil(256/64) = 4, output = 64×64.
+        // Marks at (10,10), (200,10), (10,200), (200,200) map to output cells
+        // (2,2), (50,2), (2,50), (50,50) — one per quadrant.
+        let doc = big_quad_doc();
+        let win = GridWindow { x: 0, y: 0, w: 256, h: 256 };
+        let text = grid_text(&doc, 1, win);
+
+        let header = &text[..text.find('\n').unwrap()];
+        assert!(
+            header.contains("src=256x256"),
+            "header must report full src dimensions: {header}"
+        );
+        assert!(
+            header.contains("scale=4"),
+            "header must report scale=4 for 256×256: {header}"
+        );
+
+        // Collect pixel rows (lines between header and the blank separator before LEGEND).
+        let pixel_rows: Vec<&str> = text
+            .lines()
+            .skip(1)
+            .take_while(|l| !l.is_empty())
+            .collect();
+        assert_eq!(pixel_rows.len(), 64, "must have exactly 64 output rows");
+
+        let quadrant_has_token = |rows: &[&str], row_start: usize, row_end: usize, col_start: usize, col_end: usize| -> bool {
+            rows[row_start..row_end]
+                .iter()
+                .any(|r| r.chars().skip(col_start).take(col_end - col_start).any(|c| c != '.'))
+        };
+
+        assert!(
+            quadrant_has_token(&pixel_rows, 0, 32, 0, 32),
+            "top-left quadrant must contain a non-transparent token"
+        );
+        assert!(
+            quadrant_has_token(&pixel_rows, 0, 32, 32, 64),
+            "top-right quadrant must contain a non-transparent token"
+        );
+        assert!(
+            quadrant_has_token(&pixel_rows, 32, 64, 0, 32),
+            "bottom-left quadrant must contain a non-transparent token"
+        );
+        assert!(
+            quadrant_has_token(&pixel_rows, 32, 64, 32, 64),
+            "bottom-right quadrant must contain a non-transparent token"
+        );
     }
 }

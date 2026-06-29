@@ -8,8 +8,6 @@
     indexToHexColor,
   } from '$lib/color/convert';
   import {
-    reorderPalette,
-    buildReorderMapping,
     buildSetPaletteCmd,
     buildSetColorIndexCmd,
     buildRemapPaletteCmd,
@@ -33,6 +31,8 @@
     onFileIntent: (intent: FileIntent) => void;
     /** Emitted when a swatch is clicked to pick that color. */
     onColorPick: (color: Color) => void;
+    /** Build a palette from the colors used in the document's pixels. */
+    onExtractPalette: () => void;
   };
 
   let {
@@ -43,6 +43,7 @@
     onCommand,
     onFileIntent,
     onColorPick,
+    onExtractPalette,
   }: Props = $props();
 
   // ---------------------------------------------------------------------------
@@ -118,22 +119,10 @@
     editingIndex = -1;
   }
 
-  // ---------------------------------------------------------------------------
-  // Reorder: move up / move down
-  // ---------------------------------------------------------------------------
-
-  function moveUp(index: number) {
-    if (index === 0) return;
-    const newColors = reorderPalette(palette.colors, index, index - 1);
-    onCommand(buildSetPaletteCmd(palette, newColors));
-    onCommand(buildRemapPaletteCmd(buildReorderMapping(palette.colors.length, index, index - 1)));
-  }
-
-  function moveDown(index: number) {
-    if (index >= palette.colors.length - 1) return;
-    const newColors = reorderPalette(palette.colors, index, index + 1);
-    onCommand(buildSetPaletteCmd(palette, newColors));
-    onCommand(buildRemapPaletteCmd(buildReorderMapping(palette.colors.length, index, index + 1)));
+  /** Focus + select the hex editor input the moment it mounts. */
+  function focusInput(node: HTMLInputElement) {
+    node.focus();
+    node.select();
   }
 
   // ---------------------------------------------------------------------------
@@ -332,63 +321,38 @@
     </div>
 
   {:else}
-    <!-- Normal swatch list -->
-    <div class="swatch-list" aria-label="Palette swatches">
+    <!-- Color grid — order-independent. Click picks, double-click edits, hover ✕ removes. -->
+    <div class="swatch-grid" aria-label="Palette swatches">
       {#if colors.length === 0}
         <p class="empty-palette">No colors. Use "Add" to start your palette.</p>
       {:else}
-        {#each colors as quad, i}
+        {#each colors as _quad, i}
           {@const hex = indexToHexColor(i, colors)}
           <div
-            class="swatch-row"
+            class="swatch-cell"
             class:active={colorMode === 'indexed' && i === activeIndex}
+            class:editing={editingIndex === i}
             aria-label={`Swatch ${i}`}
           >
-            {#if editingIndex === i}
-              <input
-                class="edit-hex"
-                type="text"
-                aria-label={`Edit color ${i}`}
-                value={editHex}
-                oninput={(e) => { editHex = (e.target as HTMLInputElement).value; }}
-                onkeydown={(e) => {
-                  if (e.key === 'Enter') commitEdit();
-                  else if (e.key === 'Escape') cancelEdit();
-                }}
-                onblur={commitEdit}
-              />
-            {:else}
-              <button
-                class="swatch-btn"
-                aria-label={colorMode === 'indexed'
-                  ? `Palette slot ${i}`
-                  : `Color ${hex}`}
-                style={`background:${hex.slice(0, 7)};opacity:${parseInt(hex.slice(7), 16) / 255};`}
-                onclick={() => onSwatchClick(i)}
-                ondblclick={() => startEdit(i)}
-              ></button>
-            {/if}
+            <button
+              class="swatch-btn"
+              aria-label={colorMode === 'indexed'
+                ? `Palette slot ${i}`
+                : `Color ${hex}`}
+              title={hex}
+              style={`background:${hex.slice(0, 7)};opacity:${parseInt(hex.slice(7), 16) / 255};`}
+              onclick={() => onSwatchClick(i)}
+              ondblclick={() => startEdit(i)}
+            ></button>
 
             {#if colorMode === 'indexed'}
               <span class="index-badge" aria-label={`Index ${i}`}>{i}</span>
             {/if}
 
             <button
-              class="reorder-btn"
-              aria-label={`Move swatch ${i} up`}
-              disabled={i === 0}
-              onclick={() => moveUp(i)}
-            >▲</button>
-            <button
-              class="reorder-btn"
-              aria-label={`Move swatch ${i} down`}
-              disabled={i === colors.length - 1}
-              onclick={() => moveDown(i)}
-            >▼</button>
-
-            <button
               class="remove-btn"
               aria-label={`Remove swatch ${i}`}
+              title="Remove color"
               onclick={() => removeColor(i)}
             >✕</button>
           </div>
@@ -396,11 +360,36 @@
       {/if}
     </div>
 
+    <!-- Inline hex editor — opens when a swatch is double-clicked -->
+    {#if editingIndex !== -1}
+      {@const editRgba = parseColor(editHex)}
+      <div class="swatch-editor" aria-label="Edit swatch color">
+        <span
+          class="editor-preview"
+          style={editRgba ? `background:rgb(${editRgba.r}, ${editRgba.g}, ${editRgba.b});` : ''}
+        ></span>
+        <input
+          class="edit-hex"
+          type="text"
+          aria-label={`Edit color ${editingIndex}`}
+          value={editHex}
+          use:focusInput
+          oninput={(e) => { editHex = (e.target as HTMLInputElement).value; }}
+          onkeydown={(e) => {
+            if (e.key === 'Enter') commitEdit();
+            else if (e.key === 'Escape') cancelEdit();
+          }}
+          onblur={commitEdit}
+        />
+      </div>
+    {/if}
+
     <!-- Palette actions -->
     <div class="palette-actions">
       <button aria-label="Add color" onclick={addColor}>+ Add</button>
       <button aria-label="Remap palette" onclick={enterRemapMode}>Remap…</button>
       <button aria-label="Generate gradient" onclick={enterGradientMode}>Gradient</button>
+      <button aria-label="Extract palette" onclick={onExtractPalette}>Extract</button>
     </div>
 
     <!-- Import / Export -->
@@ -449,83 +438,115 @@
     border-radius: 10px;
   }
 
-  .swatch-list {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    max-height: 280px;
+  .swatch-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(20px, 1fr));
+    gap: 3px;
+    max-height: 260px;
     overflow-y: auto;
+    padding: 2px;
   }
 
-  .swatch-row {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 4px;
-    border-radius: 4px;
-  }
-
-  .swatch-row.active {
-    background: rgba(255, 255, 255, 0.1);
+  .swatch-cell {
+    position: relative;
+    aspect-ratio: 1 / 1;
   }
 
   .swatch-btn {
-    width: 22px;
-    height: 22px;
-    border: 1px solid rgba(255,255,255,0.2);
+    width: 100%;
+    height: 100%;
+    display: block;
+    padding: 0;
+    border: 1px solid var(--border-soft, #3b3b44);
     border-radius: 3px;
     cursor: pointer;
-    padding: 0;
-    flex-shrink: 0;
   }
 
-  .edit-hex {
-    width: 90px;
-    font-family: monospace;
-    font-size: 11px;
-    padding: 1px 4px;
-    background: #1e1e1e;
-    color: #e0e0e0;
-    border: 1px solid rgba(255,255,255,0.3);
-    border-radius: 3px;
+  .swatch-btn:hover { border-color: var(--text-muted, #8a8a93); }
+
+  .swatch-cell.active .swatch-btn {
+    outline: 2px solid var(--accent, #5293d6);
+    outline-offset: 1px;
+    border-color: var(--accent, #5293d6);
+  }
+
+  .swatch-cell.editing .swatch-btn {
+    outline: 2px dashed var(--focus-ring, #5b9dd9);
+    outline-offset: 1px;
   }
 
   .index-badge {
-    font-family: monospace;
-    font-size: 10px;
-    color: var(--panel-fg-dim, #999);
-    min-width: 20px;
-    text-align: right;
-  }
-
-  .reorder-btn {
-    font-size: 9px;
-    padding: 1px 3px;
-    background: rgba(255,255,255,0.08);
-    color: #ccc;
-    border: none;
-    border-radius: 2px;
-    cursor: pointer;
+    position: absolute;
+    right: 1px;
+    bottom: 0;
+    font-family: var(--font-mono, monospace);
+    font-size: 8px;
     line-height: 1;
+    color: #fff;
+    text-shadow: 0 0 2px #000, 0 0 2px #000;
+    pointer-events: none;
   }
-
-  .reorder-btn:disabled { opacity: 0.3; cursor: default; }
 
   .remove-btn {
-    font-size: 10px;
-    padding: 1px 4px;
-    background: rgba(255, 80, 80, 0.15);
-    color: #ff8080;
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    width: 12px;
+    height: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    font-size: 9px;
+    line-height: 1;
+    color: #fff;
+    background: var(--danger, #e0575b);
     border: none;
-    border-radius: 2px;
+    border-radius: 50%;
     cursor: pointer;
-    margin-left: auto;
+    opacity: 0;
+    transition: opacity 0.08s ease;
   }
 
-  .remove-btn:disabled { opacity: 0.3; cursor: default; }
+  .swatch-cell:hover .remove-btn,
+  .remove-btn:focus-visible { opacity: 1; }
+
+  .swatch-editor {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-top: 2px;
+  }
+
+  .editor-preview {
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+    border: 1px solid var(--input-border, #45454e);
+    border-radius: 3px;
+    background: var(--input-bg, #161619);
+  }
+
+  .edit-hex {
+    flex: 1;
+    min-width: 0;
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    padding: 2px 5px;
+    background: var(--input-bg, #161619);
+    color: var(--input-fg, #e6e6ea);
+    border: 1px solid var(--input-border, #45454e);
+    border-radius: 3px;
+  }
+
+  .edit-hex:focus {
+    outline: none;
+    border-color: var(--accent, #5293d6);
+  }
 
   .palette-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
   }
 

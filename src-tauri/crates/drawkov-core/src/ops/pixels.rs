@@ -1,10 +1,13 @@
 //! Pixel-level command application and composited read.
 //!
-//! ## Atomicity (SetPixels)
+//! ## Clipping (SetPixels)
 //!
-//! `apply_set_pixels_raw` validates **every** entry before writing any of them.
-//! One out-of-bounds coordinate (or color-mode mismatch) causes the entire batch
-//! to be rejected with the faulting index cited in the error message.
+//! `apply_set_pixels_raw` **clips** out-of-bounds entries instead of rejecting
+//! the whole batch.  In-bounds entries are written; entries where
+//! `x >= doc.width || y >= doc.height` are silently dropped.  The returned
+//! `affected` count reflects only the written entries so the caller can compute
+//! `clipped = requested - affected`.  A bad color for the kept entries is still
+//! a hard error.
 //!
 //! ## Indexed-mode pixel encoding in `PixelBuffer`
 //!
@@ -329,13 +332,14 @@ pub fn apply_draw_pixel_raw(
     Ok((inv, dir, 1))
 }
 
-// ─── SetPixels (all-or-nothing) ───────────────────────────────────────────
+// ─── SetPixels (clip-and-report) ─────────────────────────────────────────
 
-/// Apply `SetPixels` atomically and return `(patch_inverse, patch_direct, affected)`.
+/// Apply `SetPixels` and return `(patch_inverse, patch_direct, affected)`.
 ///
-/// Validates ALL entries — bounds, color mode, batch size, layer unlocked —
-/// before writing any pixel.  One failure rejects the entire batch; the
-/// error message names the faulting index.
+/// Out-of-bounds entries (`x >= doc.width || y >= doc.height`) are silently
+/// clipped; the remaining in-bounds entries are written atomically.  A bad
+/// color for any kept entry is a hard `InvalidParams` error.  `affected`
+/// equals the number of in-bounds entries actually written.
 pub fn apply_set_pixels_raw(
     doc: &mut Document,
     layer: Option<usize>,
@@ -357,16 +361,25 @@ pub fn apply_set_pixels_raw(
     // ── 2. Layer check (once for the whole batch) ────────────────────────
     validate::validate_layer_unlocked(layer_idx, doc)?;
 
-    // ── 3. Per-entry validation (no writes yet) ───────────────────────────
-    for (i, entry) in pixels.iter().enumerate() {
-        validate::validate_coord(entry.at.x, entry.at.y, doc)
-            .map_err(|e| CoreError::InvalidParams(format!("entry {i}: {e}")))?;
+    // ── 3. Partition: keep in-bounds entries, silently drop the rest ──────
+    let kept: Vec<&PixelEntry> = pixels
+        .iter()
+        .filter(|e| e.at.x < doc.width && e.at.y < doc.height)
+        .collect();
+
+    // ── 4. Color-mode validation for kept entries (hard error) ────────────
+    for (i, entry) in kept.iter().enumerate() {
         validate::validate_color_for_mode(entry.color, doc.color_mode)
             .map_err(|e| CoreError::InvalidParams(format!("entry {i}: {e}")))?;
     }
 
-    // ── 4. Capture inverse patch (old pixel values) ───────────────────────
-    let old_pixels: Vec<(u32, u32, [u8; 4])> = pixels
+    if kept.is_empty() {
+        let empty = PixelPatch { layer_idx, frame_idx, pixels: vec![] };
+        return Ok((empty.clone(), PixelPatch { layer_idx, frame_idx, pixels: vec![] }, 0));
+    }
+
+    // ── 5. Capture inverse patch (old values for kept entries) ────────────
+    let old_pixels: Vec<(u32, u32, [u8; 4])> = kept
         .iter()
         .map(|e| {
             let old = read_pixel_raw(doc, layer_idx, frame_idx, e.at.x, e.at.y);
@@ -374,17 +387,17 @@ pub fn apply_set_pixels_raw(
         })
         .collect();
 
-    // ── 5. Apply all writes ───────────────────────────────────────────────
+    // ── 6. Apply writes (kept entries only) ──────────────────────────────
     let buf = get_or_create_buffer(doc, frame_idx, layer_idx)?;
-    let mut new_pixels: Vec<(u32, u32, [u8; 4])> = Vec::with_capacity(pixels.len());
-    for entry in &pixels {
+    let mut new_pixels: Vec<(u32, u32, [u8; 4])> = Vec::with_capacity(kept.len());
+    for entry in &kept {
         // color_to_raw cannot fail here: already validated above.
         let raw = color_to_raw(entry.color, mode).unwrap();
         buf.set(entry.at.x, entry.at.y, raw);
         new_pixels.push((entry.at.x, entry.at.y, raw));
     }
 
-    let affected = pixels.len() as u64;
+    let affected = kept.len() as u64;
     let inv = PixelPatch {
         layer_idx,
         frame_idx,
@@ -739,9 +752,9 @@ mod tests {
         assert!(matches!(err, Err(CoreError::LockedLayer)));
     }
 
-    // TC-PIX-03: SetPixels all-or-nothing — one bad entry rejects the whole batch.
+    // TC-PIX-03: SetPixels clips OOB entries — in-bounds pixels ARE written.
     #[test]
-    fn set_pixels_atomicity() {
+    fn set_pixels_clips_oob_entry() {
         let mut doc = make_rgba_doc(4, 4);
         let entries = vec![
             PixelEntry {
@@ -751,20 +764,38 @@ mod tests {
             PixelEntry {
                 at: Coord { x: 99, y: 0 },
                 color: Color::Rgba(0, 255, 0, 255),
-            }, // OOB
+            }, // OOB — silently clipped
         ];
-        let err = apply_set_pixels_raw(&mut doc, None, 0, entries);
-        // Must fail — citing the faulting index.
+        let (_, _, affected) = apply_set_pixels_raw(&mut doc, None, 0, entries).unwrap();
+        // Only the in-bounds entry is written.
+        assert_eq!(affected, 1, "affected must equal in-bounds count");
         assert!(
-            matches!(&err, Err(CoreError::InvalidParams(msg)) if msg.contains("entry 1")),
-            "unexpected: {err:?}"
+            doc.cels[0].buffer.get(0, 0).is_some(),
+            "(0,0) must have been written"
         );
-        // (0,0) must NOT have been written.
-        assert_eq!(
-            doc.cels[0].buffer.get(0, 0),
-            None,
-            "partial write must not occur"
-        );
+    }
+
+    // TC-PIX-06: SetPixels clips entries past the canvas edge; in-bounds are written.
+    #[test]
+    fn set_pixels_clips_out_of_bounds() {
+        let mut doc = make_rgba_doc(4, 4);
+        let entries = vec![
+            // in-bounds
+            PixelEntry { at: Coord { x: 0, y: 0 }, color: Color::Rgba(1, 2, 3, 255) },
+            PixelEntry { at: Coord { x: 3, y: 3 }, color: Color::Rgba(4, 5, 6, 255) },
+            // OOB: x == width (edge, exclusive)
+            PixelEntry { at: Coord { x: 4, y: 0 }, color: Color::Rgba(7, 8, 9, 255) },
+            // OOB: y == height (edge, exclusive)
+            PixelEntry { at: Coord { x: 0, y: 4 }, color: Color::Rgba(10, 11, 12, 255) },
+            // OOB: far outside
+            PixelEntry { at: Coord { x: 100, y: 100 }, color: Color::Rgba(0, 0, 0, 255) },
+        ];
+        let (_, _, affected) = apply_set_pixels_raw(&mut doc, None, 0, entries).unwrap();
+        // 2 in-bounds, 3 clipped.
+        assert_eq!(affected, 2, "exactly 2 in-bounds entries should be written");
+        // Verify pixels were actually written.
+        assert!(doc.cels[0].buffer.get(0, 0).is_some(), "(0,0) must be written");
+        assert!(doc.cels[0].buffer.get(3, 3).is_some(), "(3,3) must be written");
     }
 
     // TC-PIX-RECT: get_cel_pixels_rect_from_doc matches the window of the full cel.

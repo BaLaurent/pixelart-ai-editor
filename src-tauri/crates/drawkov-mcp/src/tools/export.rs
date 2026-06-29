@@ -27,7 +27,7 @@ pub trait DrawkovMcpExportExt {
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ExportPngParams {
-    /// Output file path (must end with `.png`; parent directory must exist).
+    /// Output file path (must end with `.png`; parent directory is created if it does not exist).
     pub path: String,
     /// Frame index to export (doc-Vec index).  Defaults to the document's
     /// `active_frame` when omitted.
@@ -40,7 +40,7 @@ pub struct ExportPngParams {
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ExportGifParams {
-    /// Output file path (must end with `.gif`; parent directory must exist).
+    /// Output file path (must end with `.gif`; parent directory is created if it does not exist).
     pub path: String,
     /// Integer nearest-neighbour scale factor (≥ 1, default 1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -53,7 +53,7 @@ pub struct ExportGifParams {
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ExportSpritesheetParams {
-    /// Output file path (must end with `.png`; parent directory must exist).
+    /// Output file path (must end with `.png`; parent directory is created if it does not exist).
     pub path: String,
     /// Integer nearest-neighbour scale factor (≥ 1, default 1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -68,8 +68,8 @@ fn ok_json<T: serde::Serialize>(v: &T) -> Result<CallToolResult, rmcp::ErrorData
     Ok(CallToolResult::success(vec![Content::text(text)]))
 }
 
-/// Validate that the parent directory of `path` exists and that the file
-/// extension (case-insensitive) matches `expected_ext` (e.g. `"png"`).
+/// Validate the extension of `path` (case-insensitive, must match `expected_ext` e.g. `"png"`)
+/// and create the parent directory if it does not already exist.
 ///
 /// Returns an `InvalidParams` error on failure.
 fn validate_path(path: &str, expected_ext: &str) -> Result<std::path::PathBuf, rmcp::ErrorData> {
@@ -91,17 +91,14 @@ fn validate_path(path: &str, expected_ext: &str) -> Result<std::path::PathBuf, r
         ));
     }
 
-    // Parent directory must exist.
+    // Create the parent directory (and any missing ancestors) if it does not exist.
     let parent = p.parent().unwrap_or(Path::new("."));
-    if !parent.exists() {
-        return Err(rmcp::ErrorData::invalid_params(
-            format!(
-                "parent directory {:?} does not exist for path {:?}",
-                parent, path
-            ),
+    std::fs::create_dir_all(parent).map_err(|e| {
+        rmcp::ErrorData::invalid_params(
+            format!("cannot create parent directory {:?}: {}", parent, e),
             None,
-        ));
-    }
+        )
+    })?;
 
     // Normalise to absolute by canonicalizing the (existing) parent, then
     // appending the file name.  Canonicalizing the full path would fail
@@ -216,5 +213,45 @@ impl DrawkovMcp {
 
         let bytes = drawkov_render::spritesheet_png_bytes(&doc, scale);
         write_and_respond(abs_path, bytes)
+    }
+}
+
+// ─── Tests ───────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::validate_path;
+
+    #[test]
+    fn validate_path_creates_missing_parent_dir() {
+        let tmp = std::env::temp_dir();
+        let sub = tmp.join(format!("drawkov_export_test_{}", uuid::Uuid::new_v4()));
+        let path_str = sub.join("out.png");
+
+        assert!(!sub.exists(), "test subdir must not pre-exist");
+
+        let result = validate_path(path_str.to_str().unwrap(), "png");
+        assert!(
+            result.is_ok(),
+            "validate_path must create the missing parent dir: {:?}",
+            result.err()
+        );
+        assert!(sub.exists(), "parent directory must now exist on disk");
+
+        let _ = std::fs::remove_dir_all(&sub);
+    }
+
+    #[test]
+    fn validate_path_rejects_wrong_extension() {
+        // Use an existing dir (temp_dir) so the extension check is the only failure path.
+        let tmp = std::env::temp_dir();
+        let path = tmp.join("drawkov_bad_ext_test.gif");
+        let result = validate_path(path.to_str().unwrap(), "png");
+        assert!(result.is_err(), "must reject wrong extension");
+        let msg = result.unwrap_err().message;
+        assert!(
+            msg.to_lowercase().contains("png"),
+            "error message must mention the expected ext: {msg}"
+        );
     }
 }
