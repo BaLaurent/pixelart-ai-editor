@@ -59,8 +59,9 @@
   .dock {
     display: flex;
     flex-direction: column;
+    height: 100%;
+    min-height: 0;
     border-bottom: 1px solid var(--border, #141417);
-    flex-shrink: 0;
   }
 
   .dock-head {
@@ -119,6 +120,9 @@
   }
 
   .dock-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
     background: var(--panel-bg, #26262b);
   }
 </style>

@@ -6,6 +6,7 @@
   import BrushSettings from '$lib/panels/tools/BrushSettings.svelte';
   import TransformPanel from '$lib/panels/tools/TransformPanel.svelte';
   import LayersPanel   from '$lib/panels/layers/LayersPanel.svelte';
+  import { buildNewLayerCmd, buildMergeLayerCmd, sortedAsc } from '$lib/panels/layers/layers.js';
   import Timeline      from '$lib/panels/timeline/Timeline.svelte';
   import PalettePanel  from '$lib/panels/palette/PalettePanel.svelte';
   import ColorPicker   from '$lib/panels/palette/ColorPicker.svelte';
@@ -19,6 +20,7 @@
   import StatusBar       from '$lib/panels/shell/StatusBar.svelte';
   import NewSpriteDialog from '$lib/panels/shell/NewSpriteDialog.svelte';
   import DockPanel       from '$lib/panels/shell/DockPanel.svelte';
+  import DockResizer     from '$lib/panels/shell/DockResizer.svelte';
   import type { MenuGroup } from '$lib/panels/shell/types';
 
   // --- Stores ----------------------------------------------------------------
@@ -27,6 +29,7 @@
   import { governance }   from '$lib/store/governance.svelte.js';
   import { pixelCache, setCel, celKey } from '$lib/store/pixelCache.svelte.js';
   import { selection }    from '$lib/store/selection.svelte.js';
+  import { layout, panelFlex, hasHandle, fillerPanel, persistLayout } from '$lib/store/layout.svelte.js';
 
   // --- IPC -------------------------------------------------------------------
   import { submitCommand, getServerStatus, getMcpToken, setMcpToken, regenerateMcpToken, settingsGet, settingsSet, panicStop, ackPrivacy, mcpSetEnabled, consentGrant, consentDeny, consentRevoke, consentEscalate, auditQuery, exportImage, importPalette, exportPalette, newDocument, openDocument, saveDocument, saveDocumentAs, importPng, importImageLayer } from '$lib/ipc/commands.js';
@@ -1221,6 +1224,22 @@
     submitCommand({ type: 'set_layer_group', layer: layerZOrder, group_id: groupId }).catch(console.error);
   }
 
+  // Layers panel header actions (relocated into the shared DockPanel header)
+  function addLayer(): void {
+    onCommand(buildNewLayerCmd({ above: activeLayerZOrder }));
+  }
+
+  function addGroup(): void {
+    onCommand(buildNewLayerCmd({ name: 'Group' }));
+  }
+
+  function flattenAll(): void {
+    const ordered = sortedAsc(doc.layers);
+    for (let i = ordered.length - 1; i > 0; i--) {
+      onCommand(buildMergeLayerCmd(ordered[i].z_order));
+    }
+  }
+
   // Timeline playback → renderer
   function onPlayback(intent: PlaybackIntent): void {
     if (!renderer) return;
@@ -1574,37 +1593,49 @@
 
   <!-- Right: layers + palette -->
   <aside class="sidebar-right" data-testid="sidebar-right">
-    <div class="layers-dock">
-      <LayersPanel
-        layers={doc.layers}
-        activeLayer={activeLayerZOrder}
-        {onCommand}
-        {onVisibilityToggle}
-        {onLockToggle}
-        {onAssignGroup}
-      />
+    <div class="dock-slot" data-panel="layers" class:filler={fillerPanel() === 'layers'} style="flex: {panelFlex('layers')}">
+      <DockPanel title="Layers" bind:collapsed={layout.collapsed.layers} onToggle={persistLayout}>
+        {#snippet actions()}
+          <button class="dock-btn" onclick={addLayer} title="New layer" aria-label="Add new layer">+ Layer</button>
+          <button class="dock-btn" onclick={addGroup} title="New group folder" aria-label="Add new group">📁 Group</button>
+          <button class="dock-btn danger" onclick={flattenAll} disabled={doc.layers.length <= 1} title="Flatten all layers" aria-label="Flatten all layers">⊞ Flatten</button>
+        {/snippet}
+        <LayersPanel
+          layers={doc.layers}
+          activeLayer={activeLayerZOrder}
+          {onCommand}
+          {onVisibilityToggle}
+          {onLockToggle}
+          {onAssignGroup}
+        />
+      </DockPanel>
     </div>
+    {#if hasHandle('layers')}<DockResizer panel="layers" />{/if}
 
-    <DockPanel title="Color">
-      <ColorPicker
-        color={view.activeColor}
-        colorMode={doc.info?.color_mode ?? 'rgba'}
-        palette={doc.palette ?? undefined}
-        onColorPick={(color) => { view.activeColor = color; }}
-      />
-    </DockPanel>
+    <div class="dock-slot" data-panel="color" class:filler={fillerPanel() === 'color'} style="flex: {panelFlex('color')}">
+      <DockPanel title="Color" bind:collapsed={layout.collapsed.color} onToggle={persistLayout}>
+        <ColorPicker
+          color={view.activeColor}
+          colorMode={doc.info?.color_mode ?? 'rgba'}
+          palette={doc.palette ?? undefined}
+          onColorPick={(color) => { view.activeColor = color; }}
+        />
+      </DockPanel>
+    </div>
+    {#if hasHandle('color')}<DockResizer panel="color" />{/if}
 
-    <DockPanel title="Palette">
-      <PalettePanel
-        palette={safePalette}
-        colorMode={doc.info?.color_mode ?? 'rgba'}
-        activeColor={view.activeColor}
-        {onCommand}
-        {onFileIntent}
-        onColorPick={(color) => { view.activeColor = color; }}
-      />
-    </DockPanel>
-
+    <div class="dock-slot" data-panel="palette" class:filler={fillerPanel() === 'palette'} style="flex: {panelFlex('palette')}">
+      <DockPanel title="Palette" bind:collapsed={layout.collapsed.palette} onToggle={persistLayout}>
+        <PalettePanel
+          palette={safePalette}
+          colorMode={doc.info?.color_mode ?? 'rgba'}
+          activeColor={view.activeColor}
+          {onCommand}
+          {onFileIntent}
+          onColorPick={(color) => { view.activeColor = color; }}
+        />
+      </DockPanel>
+    </div>
   </aside>
 </div>
 
@@ -1715,16 +1746,32 @@
     flex-shrink: 0;
     background: var(--panel-bg, #1a1a1a);
     border-left: 1px solid var(--border, #333);
-    overflow-y: auto;
+    overflow: hidden;
   }
 
-  .layers-dock {
-    display: flex;
-    height: 168px;
-    flex-shrink: 0;
-    border-bottom: 1px solid var(--border, #141417);
+  /* One resizable dock slot. Height is driven by the flex shorthand set inline
+     from the layout store; the filler slot flex-grows to fill the sidebar. */
+  .dock-slot {
+    min-height: 0;
+    overflow: hidden;
   }
-  .layers-dock :global(.layers-panel) { width: 100%; }
+  .dock-slot.filler { min-height: 96px; }
+  .dock-slot :global(.layers-panel) { width: 100%; }
+
+  .dock-btn {
+    background: var(--btn-bg, #36363d);
+    border: 1px solid var(--border-soft, #3b3b44);
+    color: var(--text, #d2d2d7);
+    padding: 1px 6px;
+    font-size: 10px;
+    cursor: pointer;
+    border-radius: 3px;
+    white-space: nowrap;
+  }
+  .dock-btn:hover:not(:disabled) { background: var(--btn-hover, #3a3a3a); }
+  .dock-btn:disabled { opacity: 0.4; cursor: default; }
+  .dock-btn.danger { color: var(--text-muted, #aaa); }
+  .dock-btn.danger:hover:not(:disabled) { color: var(--danger, #ff5555); }
 
   .ai-controls-overlay {
     position: fixed;

@@ -2,11 +2,7 @@
   import type { LayerInfo, Command } from '$lib/contract';
   import {
     groupedPanelLayers,
-    buildNewLayerCmd,
     buildReorderLayerCmd,
-    buildSetActiveLayerCmd,
-    buildMergeLayerCmd,
-    sortedAsc,
     layerBelow,
   } from './layers.js';
   import LayerRow from './LayerRow.svelte';
@@ -53,9 +49,6 @@
   // Derived: layers structured for panel display
   const sections = $derived(groupedPanelLayers(layers));
 
-  // Derived: sorted ascending for merge-down check
-  const sortedLayers = $derived(sortedAsc(layers));
-
   // Derived: layers that are group roots (for the group-assign dropdown)
   const groupRootIds = $derived(
     new Set<string>(layers.flatMap((l) => (l.group_id ? [l.group_id] : []))),
@@ -77,29 +70,6 @@
     draggingZOrder = null;
   }
 
-  function addLayer() {
-    // Insert above the active layer, or at top if no active layer
-    onCommand(buildNewLayerCmd({ above: activeLayer }));
-  }
-
-  /**
-   * Add a group: creates a new layer that will serve as the group container.
-   * Other layers reference this layer's id via group_id.
-   * Contract note: there is no CmdNewGroup — a regular NewLayer is used.
-   */
-  function addGroup() {
-    onCommand(buildNewLayerCmd({ name: 'Group' }));
-  }
-
-  function flattenAll() {
-    // Merge from top down to bottom, one by one.
-    // Emit merge commands for all layers except the bottommost.
-    const ordered = sortedAsc(layers);
-    for (let i = ordered.length - 1; i > 0; i--) {
-      onCommand(buildMergeLayerCmd(ordered[i].z_order));
-    }
-  }
-
   function isLayerActive(zOrder: number): boolean {
     return activeLayer === zOrder;
   }
@@ -110,39 +80,6 @@
 </script>
 
 <div class="layers-panel">
-  <!-- Panel toolbar -->
-  <div class="panel-toolbar">
-    <span class="panel-title">Layers</span>
-    <div class="toolbar-actions">
-      <button
-        class="toolbar-btn"
-        onclick={addLayer}
-        title="New layer"
-        aria-label="Add new layer"
-      >
-        + Layer
-      </button>
-      <button
-        class="toolbar-btn"
-        onclick={addGroup}
-        title="New group folder"
-        aria-label="Add new group"
-      >
-        📁 Group
-      </button>
-      <button
-        class="toolbar-btn danger-btn"
-        onclick={flattenAll}
-        disabled={layers.length <= 1}
-        title="Flatten all layers"
-        aria-label="Flatten all layers"
-      >
-        ⊞ Flatten
-      </button>
-    </div>
-  </div>
-
-  <!-- Layer list -->
   <div class="layer-list" role="table" aria-label="Layers">
     {#if layers.length === 0}
       <div class="empty-state">No layers. Click "+ Layer" to add one.</div>
@@ -218,59 +155,6 @@
     font-family: var(--font-ui, system-ui, sans-serif);
     font-size: 13px;
     overflow: hidden;
-  }
-
-  .panel-toolbar {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: var(--header-h, 27px);
-    padding: 0 6px;
-    background: linear-gradient(var(--header-bg-2, #3a3a42), var(--header-bg, #323239));
-    border-bottom: 1px solid var(--border, #141417);
-    flex-shrink: 0;
-  }
-
-  .panel-title {
-    font-size: 10px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.09em;
-    color: var(--text-muted, #8a8a93);
-    flex: 1;
-  }
-
-  .toolbar-actions {
-    display: flex;
-    gap: 4px;
-  }
-
-  .toolbar-btn {
-    background: var(--btn-bg, #36363d);
-    border: 1px solid var(--border-soft, #3b3b44);
-    color: var(--text, #d2d2d7);
-    padding: 2px 7px;
-    font-size: 10px;
-    cursor: pointer;
-    border-radius: 3px;
-    white-space: nowrap;
-  }
-
-  .toolbar-btn:hover:not(:disabled) {
-    background: var(--btn-hover, #3a3a3a);
-  }
-
-  .toolbar-btn:disabled {
-    opacity: 0.4;
-    cursor: default;
-  }
-
-  .danger-btn {
-    color: var(--text-muted, #aaa);
-  }
-
-  .danger-btn:hover:not(:disabled) {
-    color: var(--danger, #ff5555);
   }
 
   .layer-list {
