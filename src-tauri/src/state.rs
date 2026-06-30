@@ -20,7 +20,7 @@ use parking_lot::{Mutex, RwLock};
 use drawkov_core::{start_engine_blank, CoreSink, Engine, UpdateNotification};
 use drawkov_model::{
     Actor, Color, ColorMode, Command, CommandSink, CoreError, DocInfo, DocRead, Document,
-    FrameInfo, LayerInfo, PaletteInfo, Receipt, Revision, Settings,
+    FrameInfo, HistoryRead, HistorySummary, LayerInfo, PaletteInfo, Receipt, Revision, Settings,
 };
 use drawkov_persistence::Db;
 use drawkov_security::{generate_token, is_valid_token, ConsentStore, RateLimiter, Token};
@@ -113,6 +113,18 @@ impl DocRead for AppDocRead {
     }
 }
 
+// ─── AppHistoryRead ─────────────────────────────────────────────────────────
+
+/// A stable `Arc<dyn HistoryRead>` that forwards through the current engine's
+/// sink, so the MCP `get_history` tool keeps working across engine swaps.
+pub struct AppHistoryRead(pub Arc<ArcSwap<EngineHandles>>);
+
+impl HistoryRead for AppHistoryRead {
+    fn history(&self, actor: Option<Actor>, limit: usize) -> Vec<HistorySummary> {
+        self.0.load().sink.history(actor, limit)
+    }
+}
+
 // ─── McpServerHandle ─────────────────────────────────────────────────────────
 
 /// A running MCP server instance.
@@ -135,6 +147,9 @@ pub struct AppState {
 
     /// Stable read handle shared with MCP resources / tools.
     pub app_doc: Arc<AppDocRead>,
+
+    /// Stable read handle over the undo history shared with MCP (`get_history`).
+    pub app_history: Arc<AppHistoryRead>,
 
     /// SQLite persistence (settings, recent, macros, audit).
     pub db: Arc<Db>,
@@ -183,12 +198,14 @@ pub fn init_app_state(
     let handles = Arc::new(ArcSwap::new(Arc::new(EngineHandles { engine, sink })));
     let app_sink = Arc::new(AppCommandSink(Arc::clone(&handles)));
     let app_doc = Arc::new(AppDocRead(Arc::clone(&handles)));
+    let app_history = Arc::new(AppHistoryRead(Arc::clone(&handles)));
     let token = load_or_create_token(&db);
 
     let state = AppState {
         engine_handles: handles,
         app_sink,
         app_doc,
+        app_history,
         db,
         settings: Arc::new(RwLock::new(settings)),
         consent: Arc::new(ConsentStore::new()),
@@ -225,6 +242,28 @@ fn load_or_create_token(db: &Db) -> Token {
     // still works this session); the next launch simply regenerates.
     let _ = db.settings_set(MCP_TOKEN_KEY, token.encoded());
     token
+}
+
+/// Persistence key for the operator's desired MCP-server state in the settings
+/// KV store. Stored as `"true"` / `"false"`.
+pub(crate) const MCP_ENABLED_KEY: &str = "mcp_enabled";
+
+/// Load the persisted "MCP server enabled" flag.
+///
+/// Defaults to `false` when absent or unparseable: a fresh install starts with
+/// the server off until the operator explicitly enables it. Once enabled, the
+/// choice is remembered so the server comes back up on the next launch instead
+/// of resetting to off every restart.
+pub(crate) fn load_mcp_enabled(db: &Db) -> bool {
+    matches!(db.settings_get(MCP_ENABLED_KEY), Ok(Some(v)) if v == "true")
+}
+
+/// Persist the operator's desired MCP-server state (best-effort).
+///
+/// A failure here is non-fatal: the server still reflects the request this
+/// session; only the across-restart memory is lost.
+pub(crate) fn store_mcp_enabled(db: &Db, enabled: bool) {
+    let _ = db.settings_set(MCP_ENABLED_KEY, if enabled { "true" } else { "false" });
 }
 
 /// Atomically replace the engine handles.
@@ -269,5 +308,39 @@ mod token_persistence_tests {
         );
         let stored = db.settings_get(MCP_TOKEN_KEY).unwrap().unwrap();
         assert_eq!(stored, token.encoded(), "the replacement must be persisted");
+    }
+
+    #[test]
+    fn mcp_enabled_defaults_to_false_when_absent() {
+        let db = mem_db();
+        assert!(
+            !load_mcp_enabled(&db),
+            "a fresh install must start with the MCP server off"
+        );
+    }
+
+    #[test]
+    fn mcp_enabled_round_trips_across_launches() {
+        let db = mem_db();
+        store_mcp_enabled(&db, true);
+        assert!(
+            load_mcp_enabled(&db),
+            "an enabled server must be remembered across restarts"
+        );
+        store_mcp_enabled(&db, false);
+        assert!(
+            !load_mcp_enabled(&db),
+            "disabling must also persist, not just enabling"
+        );
+    }
+
+    #[test]
+    fn mcp_enabled_treats_garbage_as_disabled() {
+        let db = mem_db();
+        db.settings_set(MCP_ENABLED_KEY, "yes").expect("seed");
+        assert!(
+            !load_mcp_enabled(&db),
+            "only the literal \"true\" enables; anything else is off"
+        );
     }
 }

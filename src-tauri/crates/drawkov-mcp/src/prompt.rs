@@ -93,8 +93,14 @@ const PIXEL_ART_SYSTEM_PROMPT: &str = r#"You are an AI pixel-art artist collabor
   don't spawn a layer per stroke or per frame.
 - **Batch reads**: `get_pixels` on a bounding box, or read `canvas://grid` (text) /
   `canvas://preview.png` (PNG composite) for current state.
-- **Undo scope**: `undo` and `redo` are scoped to your MCP session.  They only affect
-  commands you submitted in this session; human edits are unaffected.
+- **Fixing mistakes — surgical, not destructive**: every tool receipt includes a
+  `history_id`. To remove a specific bad stroke, call `undo_command` with that
+  `history_id` — it restores whatever was underneath, even when the stroke is not
+  your most recent, so you NEVER need to erase or redraw over a mistake. Plain
+  `undo` removes only YOUR most recent stroke (human edits are never affected);
+  `redo` re-applies the last undone command. Use `get_history` to list your recent
+  undoable strokes (each with its `history_id`, label, revision, and pixel count)
+  when you need to find the id of an earlier stroke.
 - **Palette consistency**: in indexed mode, verify palette entries with `get_palette`
   before using color indices.  Out-of-range indices are rejected by the engine.
 

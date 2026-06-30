@@ -13,6 +13,7 @@
 //! `FillBucket`), this returns 0 and the applier accounts for the actual cost.
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::ids::{BlendMode, Color, ColorMode, Coord, TagDirection};
 use crate::model::{Palette, PixelBuffer};
@@ -341,6 +342,14 @@ pub enum Command {
 
     /// Redo the last undone command in the actor's history stack.
     Redo,
+
+    /// Surgically undo a SPECIFIC past command by its history id.
+    ///
+    /// The `id` is the `history_id` returned in the [`Receipt`] of every mutating
+    /// command. Only the actor that created the entry may undo it. The target
+    /// need not be the most recent command: the engine restores the pixels that
+    /// were underneath and replays later non-conflicting commands.
+    UndoEntry { id: Uuid },
 }
 
 impl Command {
@@ -398,6 +407,61 @@ impl Command {
 
             // All other commands don't directly touch pixel data.
             _ => 0,
+        }
+    }
+
+    /// Stable snake_case label for this command, identical to its serde `type`
+    /// tag. Recorded on each history entry so `get_history` can name past strokes
+    /// without re-serialising the (possibly large) command payload.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Command::NewDocument { .. } => "new_document",
+            Command::DrawPixel { .. } => "draw_pixel",
+            Command::SetPixels { .. } => "set_pixels",
+            Command::Erase { .. } => "erase",
+            Command::ClearLayer { .. } => "clear_layer",
+            Command::DrawLine { .. } => "draw_line",
+            Command::DrawRect { .. } => "draw_rect",
+            Command::DrawEllipse { .. } => "draw_ellipse",
+            Command::DrawCurve { .. } => "draw_curve",
+            Command::FillBucket { .. } => "fill_bucket",
+            Command::SelectRegion { .. } => "select_region",
+            Command::MoveSelection { .. } => "move_selection",
+            Command::Copy => "copy",
+            Command::Paste { .. } => "paste",
+            Command::DeleteSelection => "delete_selection",
+            Command::SelectMask { .. } => "select_mask",
+            Command::ClearSelection => "clear_selection",
+            Command::TransformSelection { .. } => "transform_selection",
+            Command::ScaleSelection { .. } => "scale_selection",
+            Command::NewLayer { .. } => "new_layer",
+            Command::DeleteLayer { .. } => "delete_layer",
+            Command::RenameLayer { .. } => "rename_layer",
+            Command::ReorderLayer { .. } => "reorder_layer",
+            Command::SetActiveLayer { .. } => "set_active_layer",
+            Command::SetLayerOpacity { .. } => "set_layer_opacity",
+            Command::SetBlendMode { .. } => "set_blend_mode",
+            Command::MergeLayer { .. } => "merge_layer",
+            Command::SetLayerVisible { .. } => "set_layer_visible",
+            Command::SetLayerLocked { .. } => "set_layer_locked",
+            Command::DuplicateLayer { .. } => "duplicate_layer",
+            Command::SetLayerGroup { .. } => "set_layer_group",
+            Command::ImportLayer { .. } => "import_layer",
+            Command::SetPalette { .. } => "set_palette",
+            Command::SetColorIndex { .. } => "set_color_index",
+            Command::RemapPalette { .. } => "remap_palette",
+            Command::AddFrame { .. } => "add_frame",
+            Command::DeleteFrame { .. } => "delete_frame",
+            Command::DuplicateFrame { .. } => "duplicate_frame",
+            Command::ReorderFrame { .. } => "reorder_frame",
+            Command::SetActiveFrame { .. } => "set_active_frame",
+            Command::SetFrameDuration { .. } => "set_frame_duration",
+            Command::SetOnionSkin { .. } => "set_onion_skin",
+            Command::AddFrameTag { .. } => "add_frame_tag",
+            Command::LinkCel { .. } => "link_cel",
+            Command::Undo => "undo",
+            Command::Redo => "redo",
+            Command::UndoEntry { .. } => "undo_entry",
         }
     }
 }
@@ -466,6 +530,38 @@ mod tests {
         let jr = serde_json::to_string(&Command::Redo).unwrap();
         assert_eq!(ju, r#"{"type":"undo"}"#);
         assert_eq!(jr, r#"{"type":"redo"}"#);
+    }
+
+    #[test]
+    fn undo_entry_serde_and_label() {
+        let cmd = Command::UndoEntry { id: Uuid::nil() };
+        let json = serde_json::to_string(&cmd).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["type"], "undo_entry");
+        assert_eq!(v["id"], "00000000-0000-0000-0000-000000000000");
+        let cmd2: Command = serde_json::from_str(&json).unwrap();
+        assert_eq!(serde_json::to_string(&cmd2).unwrap(), json);
+        assert_eq!(cmd.label(), "undo_entry");
+        assert_eq!(cmd.cost_px_ops(), 0);
+    }
+
+    #[test]
+    fn label_matches_serde_tag() {
+        let cases: Vec<Command> = vec![
+            Command::Undo,
+            Command::Redo,
+            Command::Copy,
+            Command::DrawPixel {
+                layer: None,
+                frame: None,
+                at: Coord { x: 0, y: 0 },
+                color: Color::Rgba(0, 0, 0, 255),
+            },
+        ];
+        for cmd in &cases {
+            let v: serde_json::Value = serde_json::to_value(cmd).unwrap();
+            assert_eq!(v["type"], cmd.label());
+        }
     }
 
     #[test]

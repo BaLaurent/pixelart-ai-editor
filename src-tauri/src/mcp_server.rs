@@ -45,17 +45,23 @@ pub struct ServerStatus {
 /// Disabling when already disabled is a no-op.
 #[tauri::command]
 pub fn mcp_set_enabled(state: State<AppState>, enabled: bool) -> Result<ServerStatus, IpcError> {
-    if enabled {
-        start_mcp_server(&state)
+    let status = if enabled {
+        start_mcp_server(&state)?
     } else {
         stop_mcp_server(&state);
-        Ok(ServerStatus {
+        ServerStatus {
             enabled: false,
             port: None,
             url: None,
             token: None,
-        })
-    }
+        }
+    };
+    // Remember the operator's choice so the server is restored (or stays off)
+    // on the next launch instead of resetting to off every restart. Persisted
+    // only after a successful start: a failed bind (`?` above) leaves the stored
+    // flag untouched so the next launch does not retry a broken configuration.
+    crate::state::store_mcp_enabled(&state.db, enabled);
+    Ok(status)
 }
 
 /// Return the current MCP server status (port, URL, and the stable bearer token).
@@ -123,6 +129,24 @@ pub fn regenerate_mcp_token(state: State<AppState>) -> Result<String, IpcError> 
     Ok(encoded)
 }
 
+/// Re-enable the MCP server at startup when the operator left it running.
+///
+/// The desired state is persisted on every [`mcp_set_enabled`] toggle; this
+/// restores it so the server survives an app restart instead of resetting to
+/// off. Gated on the privacy acknowledgement (mirroring the manual enable path)
+/// and best-effort: a bind failure is logged, never fatal to startup.
+pub fn restore_mcp_server(state: &AppState) {
+    if !crate::state::load_mcp_enabled(&state.db) {
+        return;
+    }
+    if !state.settings.read().privacy_acked {
+        return;
+    }
+    if let Err(e) = start_mcp_server(state) {
+        eprintln!("mcp: failed to auto-start persisted server: {}", e.message);
+    }
+}
+
 // ─── Internals ────────────────────────────────────────────────────────────────
 
 fn start_mcp_server(state: &AppState) -> Result<ServerStatus, IpcError> {
@@ -158,6 +182,7 @@ fn start_mcp_server(state: &AppState) -> Result<ServerStatus, IpcError> {
     let mcp = DrawkovMcp::new(
         Arc::clone(&state.app_sink) as Arc<dyn drawkov_model::CommandSink>,
         Arc::clone(&state.app_doc) as Arc<dyn drawkov_model::DocRead>,
+        Arc::clone(&state.app_history) as Arc<dyn drawkov_model::HistoryRead>,
         Arc::clone(&state.db) as Arc<dyn drawkov_model::AuditSink>,
         Arc::clone(&state.consent),
         Arc::clone(&state.rate),
@@ -251,5 +276,60 @@ mod tests {
             listener.local_addr().unwrap().port()
         });
         assert_eq!(adopted, port, "adopted listener keeps the bound port");
+    }
+
+    /// Restore must respect the persisted "disabled" state: a stored `false`
+    /// (the default) leaves the server off on launch.
+    #[test]
+    fn restore_is_noop_when_disabled() {
+        let state = test_state(false, true);
+        restore_mcp_server(&state);
+        assert!(
+            state.mcp_state.lock().is_none(),
+            "a disabled persisted flag must not start the server"
+        );
+    }
+
+    /// Even with the flag enabled, restore refuses to auto-start without the
+    /// privacy acknowledgement — mirroring the manual enable gate.
+    #[test]
+    fn restore_skips_without_privacy_ack() {
+        let state = test_state(true, false);
+        restore_mcp_server(&state);
+        assert!(
+            state.mcp_state.lock().is_none(),
+            "must not auto-start without a privacy acknowledgement"
+        );
+    }
+
+    /// The whole point: an enabled+acked persisted state brings the server back
+    /// up at startup instead of resetting to off.
+    #[test]
+    fn restore_starts_server_when_enabled_and_acked() {
+        let state = test_state(true, true);
+        restore_mcp_server(&state);
+        assert!(
+            state.mcp_state.lock().is_some(),
+            "a persisted-enabled server must be restored on launch"
+        );
+        // Release the bound port / spawned task.
+        stop_mcp_server(&state);
+    }
+
+    fn test_state(enabled: bool, privacy_acked: bool) -> AppState {
+        use crate::state::{init_app_state, store_mcp_enabled};
+        use drawkov_persistence::Db;
+
+        let db = Arc::new(Db::open(":memory:").expect("in-memory db"));
+        store_mcp_enabled(&db, enabled);
+        // Random port so parallel tests never collide on the fixed default.
+        let settings = drawkov_model::Settings {
+            privacy_acked,
+            port_mode: PortMode::Random,
+            ..Default::default()
+        };
+        let recovery = std::env::temp_dir().join("drawkov-restore-test-recovery.drawkov");
+        let (state, _updates) = init_app_state(db, settings, recovery);
+        state
     }
 }

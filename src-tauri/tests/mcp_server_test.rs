@@ -7,11 +7,11 @@ use std::time::Duration;
 use drawkov_core::start_engine_blank;
 use drawkov_mcp::{build_service, DrawkovMcp, McpConfig};
 use drawkov_model::{AuditEntry, AuditSink, Settings};
-use drawkov_model::{ColorMode, CommandSink, DocRead};
+use drawkov_model::{ColorMode, CommandSink, DocRead, HistoryRead};
 use drawkov_security::{generate_token, ConsentStore, RateLimiter};
 
 use arc_swap::ArcSwap;
-use drawkov_lib::state::{AppCommandSink, AppDocRead, EngineHandles};
+use drawkov_lib::state::{AppCommandSink, AppDocRead, AppHistoryRead, EngineHandles};
 use parking_lot::RwLock;
 
 /// Verify that the MCP server binds successfully, /mcp is reachable on
@@ -25,6 +25,7 @@ async fn mcp_server_binds_and_releases_port() {
     let handles = Arc::new(ArcSwap::new(Arc::new(EngineHandles { engine, sink })));
     let app_sink: Arc<dyn CommandSink> = Arc::new(AppCommandSink(Arc::clone(&handles)));
     let app_doc: Arc<dyn DocRead> = Arc::new(AppDocRead(Arc::clone(&handles)));
+    let app_history: Arc<dyn HistoryRead> = Arc::new(AppHistoryRead(Arc::clone(&handles)));
 
     // Use a no-op audit sink for the test.
     struct NoopAudit;
@@ -41,11 +42,11 @@ async fn mcp_server_binds_and_releases_port() {
     let mcp = DrawkovMcp::new(
         app_sink,
         app_doc,
+        app_history,
         audit,
         consent,
         rate,
         Arc::clone(&token_arc),
-        settings,
     );
 
     // Bind on a random port using tokio's async listener.
@@ -76,7 +77,7 @@ async fn mcp_server_binds_and_releases_port() {
     // We cannot distinguish "connection refused" from other errors on all OSes,
     // but the new bind must succeed (port is free).
     assert!(
-        std::net::TcpListener::bind(&format!("127.0.0.1:{port}")).is_ok(),
+        std::net::TcpListener::bind(format!("127.0.0.1:{port}")).is_ok(),
         "port {port} must be free after abort"
     );
 }

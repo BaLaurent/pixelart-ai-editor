@@ -254,6 +254,17 @@ mod tests {
         }
     }
 
+    struct NullHistory;
+    impl drawkov_model::HistoryRead for NullHistory {
+        fn history(
+            &self,
+            _: Option<drawkov_model::Actor>,
+            _: usize,
+        ) -> Vec<drawkov_model::HistorySummary> {
+            Vec::new()
+        }
+    }
+
     fn tiny_doc() -> Document {
         let layer_id = Uuid::new_v4();
         let frame_id = Uuid::new_v4();
@@ -307,6 +318,7 @@ mod tests {
                 rev,
                 doc: tiny_doc(),
             }),
+            Arc::new(NullHistory),
             Arc::new(NullAudit),
             Arc::new(drawkov_security::ConsentStore::new()),
             Arc::new(drawkov_security::RateLimiter::new()),

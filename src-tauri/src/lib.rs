@@ -34,7 +34,8 @@ use crate::ipc::{
 };
 use crate::lifecycle::{has_recovery_slot, spawn_autosave};
 use crate::mcp_server::{
-    get_mcp_token, get_server_status, mcp_set_enabled, regenerate_mcp_token, set_mcp_token,
+    get_mcp_token, get_server_status, mcp_set_enabled, regenerate_mcp_token, restore_mcp_server,
+    set_mcp_token,
 };
 use crate::state::init_app_state;
 
@@ -82,6 +83,9 @@ pub fn run() {
                 recovery_path.clone(),
                 autosave_interval,
             );
+
+            // ── Restore the MCP server if it was enabled last shutdown ──────
+            restore_mcp_server(&app_state);
 
             // ── Register managed state ─────────────────────────────────────
             app.manage(app_state);

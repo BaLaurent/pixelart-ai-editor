@@ -6,7 +6,7 @@
 //!
 //! # Policy
 //! - Read-only tools (`get_canvas_info`, `get_pixels`, `get_layers`, `get_frames`,
-//!   `get_palette`, `list_macros`) → `false`.
+//!   `get_palette`, `list_macros`, `get_history`) → `false`.
 //! - Every mutating tool → `true`.
 //! - An **unknown** tool name → `true` (deny-by-default; conservative).
 
@@ -24,6 +24,7 @@ pub fn requires_rw(tool: &str) -> bool {
             | "get_frames"
             | "get_palette"
             | "list_macros"
+            | "get_history"
     )
 }
 
@@ -39,6 +40,7 @@ mod tests {
         assert!(!requires_rw("get_frames"));
         assert!(!requires_rw("get_palette"));
         assert!(!requires_rw("list_macros"));
+        assert!(!requires_rw("get_history"));
     }
 
     #[test]
@@ -54,6 +56,7 @@ mod tests {
         assert!(requires_rw("add_frame"));
         assert!(requires_rw("undo"));
         assert!(requires_rw("redo"));
+        assert!(requires_rw("undo_command"));
     }
 
     #[test]

@@ -27,7 +27,8 @@ use std::sync::{mpsc, Arc};
 
 use drawkov_model::{
     Actor, Color, ColorMode, Command, CommandSink, CoreError, DocInfo, DocRead, Document,
-    FrameInfo, LayerInfo, Palette, PaletteInfo, Receipt, Revision, TagInfo,
+    FrameInfo, HistoryRead, HistorySummary, LayerInfo, Palette, PaletteInfo, Receipt, Revision,
+    TagInfo,
 };
 use parking_lot::RwLock;
 
@@ -206,6 +207,24 @@ impl CoreSink {
             reply: reply_tx,
         });
         let _ = reply_rx.recv(); // ignore error — applier may have exited
+    }
+}
+
+impl HistoryRead for CoreSink {
+    fn history(&self, actor: Option<Actor>, limit: usize) -> Vec<HistorySummary> {
+        let (reply_tx, reply_rx) = mpsc::sync_channel(0);
+        if self
+            .sender
+            .send(Envelope::QueryHistory {
+                actor,
+                limit,
+                reply: reply_tx,
+            })
+            .is_err()
+        {
+            return Vec::new(); // engine shut down
+        }
+        reply_rx.recv().unwrap_or_default()
     }
 }
 
@@ -711,6 +730,222 @@ mod tests {
             snap2.info().active_frame,
             active_before,
             "active_frame must be unchanged after get_pixels_at"
+        );
+    }
+
+    // TC-ENG-UNDO-01: AI `undo` is actor-scoped — undoes the AI's own stroke,
+    // even when a later human stroke sits on top.
+    #[test]
+    fn ai_undo_is_actor_scoped() {
+        let (engine, sink, _rx) = start_engine_blank(16, 16, ColorMode::Rgba, None, settings());
+        let ai = Actor::Ai("bot".into());
+        sink.submit(
+            ai.clone(),
+            Command::DrawPixel {
+                layer: None,
+                frame: None,
+                at: Coord { x: 2, y: 2 },
+                color: Color::Rgba(0, 0, 255, 255),
+            },
+            None,
+        )
+        .unwrap();
+        sink.submit(
+            Actor::Human,
+            Command::DrawPixel {
+                layer: None,
+                frame: None,
+                at: Coord { x: 5, y: 5 },
+                color: Color::Rgba(255, 0, 0, 255),
+            },
+            None,
+        )
+        .unwrap();
+        sink.submit(ai, Command::Undo, None).unwrap();
+        let snap = engine.snapshot();
+        assert_eq!(
+            snap.get_pixels(2, 2, 1, 1).unwrap(),
+            vec![Color::Rgba(0, 0, 0, 0)],
+            "AI stroke undone"
+        );
+        assert_eq!(
+            snap.get_pixels(5, 5, 1, 1).unwrap(),
+            vec![Color::Rgba(255, 0, 0, 255)],
+            "human top stroke preserved"
+        );
+    }
+
+    // TC-ENG-UNDO-02: Human `undo` stays global LIFO — undoes the top entry even
+    // when it belongs to the AI.
+    #[test]
+    fn human_undo_is_global() {
+        let (engine, sink, _rx) = start_engine_blank(16, 16, ColorMode::Rgba, None, settings());
+        sink.submit(
+            Actor::Human,
+            Command::DrawPixel {
+                layer: None,
+                frame: None,
+                at: Coord { x: 5, y: 5 },
+                color: Color::Rgba(255, 0, 0, 255),
+            },
+            None,
+        )
+        .unwrap();
+        sink.submit(
+            Actor::Ai("bot".into()),
+            Command::DrawPixel {
+                layer: None,
+                frame: None,
+                at: Coord { x: 2, y: 2 },
+                color: Color::Rgba(0, 0, 255, 255),
+            },
+            None,
+        )
+        .unwrap();
+        sink.submit(Actor::Human, Command::Undo, None).unwrap();
+        let snap = engine.snapshot();
+        assert_eq!(
+            snap.get_pixels(2, 2, 1, 1).unwrap(),
+            vec![Color::Rgba(0, 0, 0, 0)],
+            "top (AI) stroke undone by human global undo"
+        );
+        assert_eq!(
+            snap.get_pixels(5, 5, 1, 1).unwrap(),
+            vec![Color::Rgba(255, 0, 0, 255)],
+        );
+    }
+
+    // TC-ENG-UNDO-03: `undo_command` (UndoEntry) surgically removes a specific
+    // past stroke by id, restoring what was underneath and keeping later strokes.
+    #[test]
+    fn undo_command_removes_specific_stroke() {
+        let (engine, sink, _rx) = start_engine_blank(16, 16, ColorMode::Rgba, None, settings());
+        let ai = Actor::Ai("bot".into());
+        let first = sink
+            .submit(
+                ai.clone(),
+                Command::DrawPixel {
+                    layer: None,
+                    frame: None,
+                    at: Coord { x: 2, y: 2 },
+                    color: Color::Rgba(0, 0, 255, 255),
+                },
+                None,
+            )
+            .unwrap();
+        sink.submit(
+            ai.clone(),
+            Command::DrawPixel {
+                layer: None,
+                frame: None,
+                at: Coord { x: 7, y: 7 },
+                color: Color::Rgba(0, 255, 0, 255),
+            },
+            None,
+        )
+        .unwrap();
+        sink.submit(ai, Command::UndoEntry { id: first.history_id }, None)
+            .unwrap();
+        let snap = engine.snapshot();
+        assert_eq!(
+            snap.get_pixels(2, 2, 1, 1).unwrap(),
+            vec![Color::Rgba(0, 0, 0, 0)],
+            "first (non-top) stroke surgically removed"
+        );
+        assert_eq!(
+            snap.get_pixels(7, 7, 1, 1).unwrap(),
+            vec![Color::Rgba(0, 255, 0, 255)],
+            "later stroke preserved"
+        );
+    }
+
+    // TC-ENG-UNDO-04: `get_history` returns labeled, actor-filtered, newest-first
+    // summaries via the applier query path.
+    #[test]
+    fn get_history_returns_labeled_summaries() {
+        let (_engine, sink, _rx) = start_engine_blank(16, 16, ColorMode::Rgba, None, settings());
+        let ai = Actor::Ai("bot".into());
+        sink.submit(
+            ai.clone(),
+            Command::DrawLine {
+                layer: None,
+                frame: None,
+                from: Coord { x: 0, y: 0 },
+                to: Coord { x: 3, y: 0 },
+                color: Color::Rgba(1, 1, 1, 255),
+            },
+            None,
+        )
+        .unwrap();
+        let last = sink
+            .submit(
+                ai.clone(),
+                Command::DrawPixel {
+                    layer: None,
+                    frame: None,
+                    at: Coord { x: 5, y: 5 },
+                    color: Color::Rgba(2, 2, 2, 255),
+                },
+                None,
+            )
+            .unwrap();
+        // A human stroke must not appear in the AI-filtered history.
+        sink.submit(
+            Actor::Human,
+            Command::DrawPixel {
+                layer: None,
+                frame: None,
+                at: Coord { x: 8, y: 8 },
+                color: Color::Rgba(3, 3, 3, 255),
+            },
+            None,
+        )
+        .unwrap();
+        let hist = sink.history(Some(ai), 10);
+        assert_eq!(hist.len(), 2, "only the AI's two strokes");
+        assert_eq!(hist[0].label, "draw_pixel");
+        assert_eq!(hist[0].id, last.history_id.to_string());
+        assert_eq!(hist[0].actor, "ai:bot");
+        assert_eq!(hist[1].label, "draw_line");
+    }
+
+    // TC-ENG-UNDO-05: surgical undo of a stroke is REJECTED (not a silent
+    // no-op) when the same actor ran a structural command after it — replaying
+    // the structural cel-snapshot would otherwise resurrect the stroke while
+    // the tool reported success.
+    #[test]
+    fn surgical_undo_blocked_by_later_structural_command() {
+        let (engine, sink, _rx) = start_engine_blank(16, 16, ColorMode::Rgba, None, settings());
+        let ai = Actor::Ai("bot".into());
+        let first = sink
+            .submit(
+                ai.clone(),
+                Command::DrawPixel {
+                    layer: None,
+                    frame: Some(0),
+                    at: Coord { x: 3, y: 3 },
+                    color: Color::Rgba(0, 0, 255, 255),
+                },
+                None,
+            )
+            .unwrap();
+        // A later structural command by the same actor (appends a frame, which
+        // also becomes the active frame).
+        sink.submit(ai.clone(), Command::AddFrame { after: None }, None)
+            .unwrap();
+        // Surgically undoing the earlier pixel must fail loudly rather than
+        // silently no-op and leave the stroke on screen.
+        let result = sink.submit(ai, Command::UndoEntry { id: first.history_id }, None);
+        assert!(
+            matches!(result, Err(CoreError::InvalidParams(_))),
+            "expected InvalidParams, got {result:?}"
+        );
+        // The stroke is untouched on frame 0 after the rejected surgical undo.
+        let snap = engine.snapshot();
+        assert_eq!(
+            snap.get_pixels_at(Some(0), 3, 3, 1, 1).unwrap(),
+            vec![Color::Rgba(0, 0, 255, 255)],
+            "stroke must remain after a rejected surgical undo"
         );
     }
 }

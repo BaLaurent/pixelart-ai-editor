@@ -113,8 +113,24 @@ pub trait DocRead: Send + Sync {
     fn document_owned(&self) -> Document;
 }
 
+// ─── HistoryRead ─────────────────────────────────────────────────────────────
+
+/// Object-safe read interface over the engine's undo history.
+///
+/// `drawkov-core` implements this on its sink; the MCP layer holds an
+/// `Arc<dyn HistoryRead>` to power the `get_history` tool. It is kept separate
+/// from [`DocRead`] because history lives on the applier thread, not inside the
+/// `Document`, so it cannot be served from a document snapshot.
+pub trait HistoryRead: Send + Sync {
+    /// Most-recent-first summaries of undoable entries.
+    ///
+    /// `actor = Some(a)` filters to entries created by that actor; `None`
+    /// returns entries from every actor. At most `limit` entries are returned.
+    fn history(&self, actor: Option<Actor>, limit: usize) -> Vec<HistorySummary>;
+}
+
 // Object-safety smoke test (compile-time only).
-fn _assert_object_safe(_: &dyn CommandSink, _: &dyn DocRead) {}
+fn _assert_object_safe(_: &dyn CommandSink, _: &dyn DocRead, _: &dyn HistoryRead) {}
 
 // ─── Read DTOs ─────────────────────────────────────────────────────────────
 
@@ -181,6 +197,27 @@ pub struct PaletteInfo {
     pub indexed: bool,
     /// RGBA quads; position in the list is the palette index.
     pub colors: Vec<[u8; 4]>,
+}
+
+/// One undoable history entry, summarised for the AI's `get_history` tool.
+///
+/// Carries the stable `id` (pass to `undo_command` to surgically remove the
+/// entry) plus enough context for the AI to recognise which past stroke it is.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct HistorySummary {
+    /// History entry id (UUID string) — pass to `undo_command` to remove it.
+    pub id: String,
+    /// Who created the entry: `"human"` or `"ai:<client_id>"`.
+    pub actor: String,
+    /// Command label (snake_case, identical to the command's serde `type` tag,
+    /// e.g. `"draw_line"`).
+    pub label: String,
+    /// Document revision after the command was applied.
+    pub revision: Revision,
+    /// Units affected: pixels for pixel commands, elements for structural ones.
+    pub affected: u64,
+    /// RFC-3339 timestamp of when the command was applied.
+    pub ts: String,
 }
 
 // ─── Conversions ───────────────────────────────────────────────────────────

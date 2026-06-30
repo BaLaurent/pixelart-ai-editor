@@ -425,6 +425,11 @@ export interface CmdRedo {
   type: 'redo';
 }
 
+export interface CmdUndoEntry {
+  type: 'undo_entry';
+  id: string;
+}
+
 // ---------------------------------------------------------------------------
 // Full Command union
 // ---------------------------------------------------------------------------
@@ -474,4 +479,5 @@ export type Command =
   | CmdLinkCel
   | CmdReorderFrame
   | CmdUndo
-  | CmdRedo;
+  | CmdRedo
+  | CmdUndoEntry;

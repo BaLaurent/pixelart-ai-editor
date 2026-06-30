@@ -9,7 +9,7 @@
 
 use std::sync::mpsc;
 
-use drawkov_model::{Actor, Command, CoreError, Receipt, Revision};
+use drawkov_model::{Actor, Command, CoreError, HistorySummary, Receipt, Revision};
 
 use crate::history::RollbackMode;
 
@@ -36,6 +36,17 @@ pub enum Envelope {
         mode: RollbackMode,
         /// Notified (with `()`) once the rollback is complete.
         reply: mpsc::SyncSender<()>,
+    },
+
+    /// Read a snapshot of the undo history (out-of-band query).
+    ///
+    /// Served by the applier thread, the sole owner of the history stack.
+    /// `actor = Some(a)` filters to that actor's entries; `None` returns all.
+    QueryHistory {
+        actor: Option<Actor>,
+        limit: usize,
+        /// Receives the most-recent-first summaries.
+        reply: mpsc::SyncSender<Vec<HistorySummary>>,
     },
 }
 

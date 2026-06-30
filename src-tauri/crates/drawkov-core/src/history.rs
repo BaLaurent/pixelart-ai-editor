@@ -21,7 +21,7 @@ use std::collections::{HashSet, VecDeque};
 
 use chrono::{DateTime, Utc};
 use drawkov_model::{
-    Actor, Cel, CoreError, Frame, FrameTag, Layer, Palette, PixelBuffer, Revision,
+    Actor, Cel, CoreError, Frame, FrameTag, HistorySummary, Layer, Palette, PixelBuffer, Revision,
 };
 use uuid::Uuid;
 
@@ -249,6 +249,9 @@ pub struct HistoryEntry {
     /// on undo/redo so the reported count stays consistent across do/undo/redo.
     pub affected: u64,
     pub ts: DateTime<Utc>,
+    /// Stable snake_case command label (the command's serde `type` tag),
+    /// stamped by the applier after commit. `""` until stamped.
+    pub label: &'static str,
 }
 
 // ─── Rollback mode ─────────────────────────────────────────────────────────
@@ -293,6 +296,12 @@ impl HistoryStack {
         self.entries.back()
     }
 
+    /// Mutable access to the most recently pushed entry (top of the undo stack).
+    /// Used by the applier to stamp the command label after a successful commit.
+    pub fn last_entry_mut(&mut self) -> Option<&mut HistoryEntry> {
+        self.entries.back_mut()
+    }
+
     /// Undo the top (most recent) entry regardless of actor.
     pub fn undo_global(
         &mut self,
@@ -325,7 +334,50 @@ impl HistoryStack {
             .iter()
             .rposition(|e| &e.actor == actor)
             .ok_or_else(|| CoreError::NotFound(format!("no history for actor {actor:?}")))?;
+        self.undo_at_pos(pos, actor, doc, editor)
+    }
 
+    /// Surgically undo the entry with id `id`, which must be owned by `actor`.
+    ///
+    /// Unlike [`undo_for_actor`], the target is addressed directly by id, so it
+    /// may be any of the actor's past entries — the engine restores the pixels
+    /// underneath and replays later non-conflicting commands. Returns `NotFound`
+    /// if no such entry exists for this actor (an entry owned by a different
+    /// actor is indistinguishable from a missing one, so ownership is not
+    /// leaked) and `InvalidParams` on an unresolvable conflict.
+    pub fn undo_entry_by_id(
+        &mut self,
+        id: Uuid,
+        actor: &Actor,
+        doc: &mut drawkov_model::Document,
+        editor: &mut EditorState,
+    ) -> Result<HistoryEntry, CoreError> {
+        let pos = self
+            .entries
+            .iter()
+            .position(|e| e.id == id && &e.actor == actor)
+            .ok_or_else(|| CoreError::NotFound(format!("no history entry {id} for {actor:?}")))?;
+        self.undo_at_pos(pos, actor, doc, editor)
+    }
+
+    /// Undo the entry at `pos`, replaying later commands as needed.
+    ///
+    /// `skip_actor` names the actor whose later *pixel* writes count as the
+    /// caller's own: those are not treated as conflicts and are replayed
+    /// verbatim. A later *structural* change conflicts regardless of actor (its
+    /// patch snapshots the whole cel array, which would resurrect the cleared
+    /// pixels), as does any later same-cell pixel write by a different actor.
+    /// For a top-of-stack `pos` this degrades to [`undo_global`].
+    ///
+    /// A non-top undo clears the redo stack, so a surgically-undone earlier
+    /// entry is not redoable (there is no redo-by-id counterpart).
+    fn undo_at_pos(
+        &mut self,
+        pos: usize,
+        skip_actor: &Actor,
+        doc: &mut drawkov_model::Document,
+        editor: &mut EditorState,
+    ) -> Result<HistoryEntry, CoreError> {
         let last = self.entries.len() - 1;
         if pos == last {
             return self.undo_global(doc, editor);
@@ -343,14 +395,19 @@ impl HistoryStack {
         let target_lf = pixel_layer_frame(&self.entries[pos].patch_inverse);
 
         for later in self.entries.range(pos + 1..) {
-            if later.actor == *actor {
-                continue;
-            }
-            // A later meta change from a different actor always conflicts.
+            // A later structural change carries a full cel snapshot in its
+            // direct patch; replaying it during the undo would resurrect the
+            // target's cleared pixels, so it conflicts regardless of which
+            // actor made it (mirrors the global rule for non-top meta undo).
             if patch_has_meta(&later.patch_inverse) {
                 return Err(CoreError::InvalidParams(
-                    "later structural change from different actor conflicts".into(),
+                    "later structural change conflicts with non-top undo".into(),
                 ));
+            }
+            // The caller's own later pixel writes are replayed verbatim, not
+            // treated as conflicts.
+            if &later.actor == skip_actor {
+                continue;
             }
             // Pixel conflict check.
             if let (Some((tl, tf)), Some((ll, lf))) =
@@ -475,7 +532,33 @@ impl HistoryStack {
         self.redo_stack.clear();
     }
 
+    /// Most-recent-first summaries of undoable entries, optionally filtered to a
+    /// single `actor`, capped at `limit`.
+    pub fn summaries(&self, actor: Option<&Actor>, limit: usize) -> Vec<HistorySummary> {
+        self.entries
+            .iter()
+            .rev()
+            .filter(|e| match actor {
+                Some(a) => &e.actor == a,
+                None => true,
+            })
+            .take(limit)
+            .map(|e| HistorySummary {
+                id: e.id.to_string(),
+                actor: match &e.actor {
+                    Actor::Human => "human".to_string(),
+                    Actor::Ai(id) => format!("ai:{id}"),
+                },
+                label: e.label.to_string(),
+                revision: e.revision,
+                affected: e.affected,
+                ts: e.ts.to_rfc3339(),
+            })
+            .collect()
+    }
+
     #[cfg(test)]
+    #[allow(clippy::len_without_is_empty)] // test-only counter; no is_empty needed
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -664,6 +747,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // test fixture builder
     fn make_pixel_entry(
         actor: Actor,
         layer_idx: usize,
@@ -690,6 +774,7 @@ mod tests {
             revision,
             affected: 1,
             ts: Utc::now(),
+            label: "test",
         }
     }
 
@@ -832,6 +917,7 @@ mod tests {
             revision: 1,
             affected: 1,
             ts: Utc::now(),
+            label: "set_active_layer",
         };
         stack.push(meta_entry);
 
@@ -851,6 +937,230 @@ mod tests {
         // Human's meta op is non-top → rejected.
         let result = stack.undo_for_actor(&Actor::Human, &mut doc, &mut editor);
         assert!(matches!(result, Err(CoreError::InvalidParams(_))));
+    }
+
+    #[test]
+    fn undo_entry_by_id_non_top_restores_and_replays() {
+        let mut doc = make_doc();
+        let mut editor = EditorState::default();
+        let mut stack = HistoryStack::new(200);
+
+        let ai = make_pixel_entry(
+            Actor::Ai("bot".into()),
+            0,
+            0,
+            2,
+            2,
+            [0, 0, 0, 0],
+            [0, 0, 255, 255],
+            1,
+        );
+        let ai_id = ai.id;
+        apply_history_patch(&mut doc, &mut editor, &ai.patch_direct).unwrap();
+        stack.push(ai);
+
+        let h = make_pixel_entry(Actor::Human, 0, 0, 5, 5, [0, 0, 0, 0], [255, 0, 0, 255], 2);
+        apply_history_patch(&mut doc, &mut editor, &h.patch_direct).unwrap();
+        stack.push(h);
+
+        // Surgically remove the AI's (non-top) blue stroke by id.
+        let undone = stack
+            .undo_entry_by_id(ai_id, &Actor::Ai("bot".into()), &mut doc, &mut editor)
+            .unwrap();
+        assert_eq!(undone.id, ai_id);
+        assert_eq!(doc.cels[0].buffer.get(2, 2), None, "AI stroke removed");
+        assert_eq!(
+            doc.cels[0].buffer.get(5, 5),
+            Some([255, 0, 0, 255]),
+            "human stroke replayed"
+        );
+        assert_eq!(stack.len(), 1);
+    }
+
+    #[test]
+    fn undo_entry_by_id_top_behaves_like_global() {
+        let mut doc = make_doc();
+        let mut editor = EditorState::default();
+        let mut stack = HistoryStack::new(200);
+
+        let ai = make_pixel_entry(
+            Actor::Ai("bot".into()),
+            0,
+            0,
+            2,
+            2,
+            [0, 0, 0, 0],
+            [0, 0, 255, 255],
+            1,
+        );
+        let ai_id = ai.id;
+        apply_history_patch(&mut doc, &mut editor, &ai.patch_direct).unwrap();
+        stack.push(ai);
+
+        stack
+            .undo_entry_by_id(ai_id, &Actor::Ai("bot".into()), &mut doc, &mut editor)
+            .unwrap();
+        assert_eq!(doc.cels[0].buffer.get(2, 2), None);
+        assert_eq!(stack.len(), 0);
+        // A top-of-stack target undoes like global undo and is redoable.
+        stack.redo(&mut doc, &mut editor).unwrap();
+        assert_eq!(doc.cels[0].buffer.get(2, 2), Some([0, 0, 255, 255]));
+    }
+
+    #[test]
+    fn undo_entry_by_id_rejects_other_actor_and_unknown() {
+        let mut doc = make_doc();
+        let mut editor = EditorState::default();
+        let mut stack = HistoryStack::new(200);
+
+        let h = make_pixel_entry(Actor::Human, 0, 0, 5, 5, [0, 0, 0, 0], [255, 0, 0, 255], 1);
+        let h_id = h.id;
+        apply_history_patch(&mut doc, &mut editor, &h.patch_direct).unwrap();
+        stack.push(h);
+
+        // The AI cannot undo the human's entry (indistinguishable from missing).
+        let other = stack.undo_entry_by_id(h_id, &Actor::Ai("bot".into()), &mut doc, &mut editor);
+        assert!(matches!(other, Err(CoreError::NotFound(_))));
+        // An unknown id is likewise NotFound.
+        let unknown = stack.undo_entry_by_id(Uuid::new_v4(), &Actor::Human, &mut doc, &mut editor);
+        assert!(matches!(unknown, Err(CoreError::NotFound(_))));
+    }
+
+    #[test]
+    fn undo_entry_by_id_conflict_rejected() {
+        let mut doc = make_doc();
+        let mut editor = EditorState::default();
+        let mut stack = HistoryStack::new(200);
+
+        let ai = make_pixel_entry(
+            Actor::Ai("bot".into()),
+            0,
+            0,
+            4,
+            4,
+            [0, 0, 0, 0],
+            [0, 0, 255, 255],
+            1,
+        );
+        let ai_id = ai.id;
+        apply_history_patch(&mut doc, &mut editor, &ai.patch_direct).unwrap();
+        stack.push(ai);
+
+        // A different actor later overwrites the SAME pixel → unresolvable.
+        let h = make_pixel_entry(
+            Actor::Human,
+            0,
+            0,
+            4,
+            4,
+            [0, 0, 255, 255],
+            [255, 0, 0, 255],
+            2,
+        );
+        apply_history_patch(&mut doc, &mut editor, &h.patch_direct).unwrap();
+        stack.push(h);
+
+        let result = stack.undo_entry_by_id(ai_id, &Actor::Ai("bot".into()), &mut doc, &mut editor);
+        assert!(matches!(result, Err(CoreError::InvalidParams(_))));
+    }
+
+    // Regression: a later STRUCTURAL command by the SAME actor must block
+    // surgical undo. Structural patches snapshot the full cel array, so
+    // replaying one over the undo would resurrect the target's cleared pixels
+    // and the tool would falsely report success while orphaning the stroke.
+    #[test]
+    fn undo_entry_by_id_later_same_actor_structural_rejected() {
+        let mut doc = make_doc();
+        let mut editor = EditorState::default();
+        let mut stack = HistoryStack::new(200);
+
+        let ai = make_pixel_entry(
+            Actor::Ai("bot".into()),
+            0,
+            0,
+            3,
+            3,
+            [0, 0, 0, 0],
+            [0, 0, 255, 255],
+            1,
+        );
+        let ai_id = ai.id;
+        apply_history_patch(&mut doc, &mut editor, &ai.patch_direct).unwrap();
+        stack.push(ai);
+
+        // The same actor then runs a structural op whose cel snapshot still
+        // contains the blue pixel (as add_frame / layer ops / link_cel do).
+        let snapshot = Patch::meta(MetaPatch::cels(doc.cels.clone()));
+        stack.push(HistoryEntry {
+            id: Uuid::new_v4(),
+            actor: Actor::Ai("bot".into()),
+            patch_inverse: snapshot.clone(),
+            patch_direct: snapshot,
+            revision: 2,
+            affected: 1,
+            ts: Utc::now(),
+            label: "add_frame",
+        });
+
+        let result = stack.undo_entry_by_id(ai_id, &Actor::Ai("bot".into()), &mut doc, &mut editor);
+        assert!(
+            matches!(result, Err(CoreError::InvalidParams(_))),
+            "later same-actor structural op must block surgical undo, got {result:?}"
+        );
+        // Rejected before any mutation: the stroke is untouched and still in
+        // the stack (so it remains undoable by other means).
+        assert_eq!(doc.cels[0].buffer.get(3, 3), Some([0, 0, 255, 255]));
+        assert_eq!(stack.len(), 2, "nothing removed on rejection");
+    }
+
+    #[test]
+    fn summaries_filter_order_and_limit() {
+        let mut stack = HistoryStack::new(200);
+
+        let mut h = make_pixel_entry(Actor::Human, 0, 0, 1, 1, [0, 0, 0, 0], [1, 1, 1, 255], 1);
+        h.label = "draw_pixel";
+        stack.push(h);
+
+        let mut a1 = make_pixel_entry(
+            Actor::Ai("bot".into()),
+            0,
+            0,
+            2,
+            2,
+            [0, 0, 0, 0],
+            [2, 2, 2, 255],
+            2,
+        );
+        a1.label = "draw_line";
+        let a1_id = a1.id;
+        stack.push(a1);
+
+        let mut a2 = make_pixel_entry(
+            Actor::Ai("bot".into()),
+            0,
+            0,
+            3,
+            3,
+            [0, 0, 0, 0],
+            [3, 3, 3, 255],
+            3,
+        );
+        a2.label = "set_pixels";
+        let a2_id = a2.id;
+        stack.push(a2);
+
+        // Filtered to the AI, newest first, with labels and formatted actor.
+        let ai_only = stack.summaries(Some(&Actor::Ai("bot".into())), 10);
+        assert_eq!(ai_only.len(), 2);
+        assert_eq!(ai_only[0].id, a2_id.to_string());
+        assert_eq!(ai_only[0].label, "set_pixels");
+        assert_eq!(ai_only[0].actor, "ai:bot");
+        assert_eq!(ai_only[0].revision, 3);
+        assert_eq!(ai_only[1].id, a1_id.to_string());
+        // Limit caps the count; no filter returns every actor's entries.
+        assert_eq!(stack.summaries(None, 1).len(), 1);
+        assert_eq!(stack.summaries(None, 10).len(), 3);
+        assert_eq!(stack.summaries(None, 10)[2].actor, "human");
     }
 
     /// TC-HIST-06: Rollback Safe skips conflicting entries.
@@ -1011,6 +1321,7 @@ mod tests {
             revision: 1,
             affected: 1,
             ts: Utc::now(),
+            label: "set_active_layer",
         };
         stack.push(entry);
         assert_eq!(stack.len(), 1);

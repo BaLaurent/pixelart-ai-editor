@@ -5,8 +5,9 @@ use std::path::Path;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use drawkov_model::{Actor, BlendMode, Command};
+use drawkov_model::{Actor, BlendMode, Command, CoreError};
 use drawkov_format_native::import_image_layer_buffer;
+use uuid::Uuid;
 use rmcp::{
     handler::server::wrapper::Parameters,
     model::{CallToolResult, Content},
@@ -108,6 +109,19 @@ pub struct ImportImageParams {
     pub frame: Option<usize>,
 }
 
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct UndoCommandParams {
+    /// The `history_id` (UUID string) returned in a previous tool receipt.
+    pub history_id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct GetHistoryParams {
+    /// Max entries to return (newest first). Defaults to 20, capped at 100.
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
 // ─── Helper ──────────────────────────────────────────────────────────────────
 
 fn ok_json<T: serde::Serialize>(v: &T) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -166,6 +180,59 @@ impl DrawkovMcp {
             .map_err(|e| core_to_mcp(&e))?;
         self.notify_all_canvas();
         ok_json(&receipt)
+    }
+
+    /// Surgically undo a SPECIFIC past command of this AI client by history id.
+    #[tool(
+        name = "undo_command",
+        description = "Surgically undo ONE specific past command of yours by its history_id (returned in a prior receipt), restoring whatever was underneath — no need to redraw over a mistake. The target need not be your most recent command."
+    )]
+    pub async fn undo_command_tool(
+        &self,
+        params: Parameters<UndoCommandParams>,
+        peer: Peer<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let p = &params.0;
+        let client_id = DrawkovMcp::client_id(&peer);
+        self.audit_tool(
+            &client_id,
+            "undo_command",
+            serde_json::to_value(p).unwrap_or_default(),
+        );
+        let id = Uuid::parse_str(&p.history_id).map_err(|_| {
+            core_to_mcp(&CoreError::InvalidParams(format!(
+                "history_id is not a valid UUID: {}",
+                p.history_id
+            )))
+        })?;
+        let receipt = self
+            .sink
+            .submit(Actor::Ai(client_id), Command::UndoEntry { id }, None)
+            .map_err(|e| core_to_mcp(&e))?;
+        self.notify_all_canvas();
+        ok_json(&receipt)
+    }
+
+    /// List this AI client's recent undoable commands (newest first).
+    #[tool(
+        name = "get_history",
+        description = "List your recent undoable commands (newest first): each entry's history_id, label, revision, and affected count. Pass a history_id to undo_command to surgically remove that stroke."
+    )]
+    pub async fn get_history_tool(
+        &self,
+        params: Parameters<GetHistoryParams>,
+        peer: Peer<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let p = &params.0;
+        let client_id = DrawkovMcp::client_id(&peer);
+        self.audit_tool(
+            &client_id,
+            "get_history",
+            serde_json::to_value(p).unwrap_or_default(),
+        );
+        let limit = p.limit.unwrap_or(20).min(100);
+        let entries = self.history.history(Some(Actor::Ai(client_id)), limit);
+        ok_json(&entries)
     }
 
     /// Create a new layer.
@@ -680,5 +747,37 @@ mod tests {
             } => assert_eq!(n, "photo"),
             other => panic!("wrong: {other:?}"),
         }
+    }
+
+    #[test]
+    fn undo_command_params_deserialize() {
+        let p: super::UndoCommandParams = serde_json::from_value(
+            serde_json::json!({ "history_id": "11111111-2222-3333-4444-555555555555" }),
+        )
+        .unwrap();
+        assert_eq!(p.history_id, "11111111-2222-3333-4444-555555555555");
+    }
+
+    #[test]
+    fn get_history_params_deserialize() {
+        let p: super::GetHistoryParams = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(p.limit.is_none());
+        let p2: super::GetHistoryParams =
+            serde_json::from_value(serde_json::json!({ "limit": 5 })).unwrap();
+        assert_eq!(p2.limit, Some(5));
+    }
+
+    #[test]
+    fn undo_command_builds_undo_entry() {
+        let sink = RecordingSink::new();
+        let id = Uuid::new_v4();
+        sink.submit(Actor::Ai("c".into()), Command::UndoEntry { id }, None)
+            .unwrap();
+        match sink.commands().into_iter().next().unwrap() {
+            Command::UndoEntry { id: got } => assert_eq!(got, id),
+            other => panic!("wrong: {other:?}"),
+        }
+        let v = serde_json::to_value(Command::UndoEntry { id }).unwrap();
+        assert_eq!(v["type"], "undo_entry");
     }
 }

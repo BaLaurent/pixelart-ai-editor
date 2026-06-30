@@ -58,9 +58,11 @@ fn settings_persist_across_simulated_restart() {
     // First "session": store custom settings.
     {
         let db = Db::open(&path).unwrap();
-        let mut settings = Settings::default();
-        settings.autosave_interval_secs = 120;
-        settings.history_limit = 42;
+        let settings = Settings {
+            autosave_interval_secs: 120,
+            history_limit: 42,
+            ..Default::default()
+        };
         db.settings_store(&settings)
             .expect("settings_store must succeed");
     }

@@ -486,6 +486,8 @@ pub const EXPECTED_TOOLS: &[&str] = &[
     "add_frame_tag",
     "undo",
     "redo",
+    "undo_command",
+    "get_history",
     "export_png",
     "export_gif",
     "export_spritesheet",

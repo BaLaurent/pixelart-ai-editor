@@ -63,7 +63,10 @@ fn run_applier(
         match envelope {
             Envelope::Command(env) => {
                 // Classify the command before `env.cmd` is moved into the applier.
-                let undo_redo = matches!(env.cmd, Command::Undo | Command::Redo);
+                let undo_redo = matches!(
+                    env.cmd,
+                    Command::Undo | Command::Redo | Command::UndoEntry { .. }
+                );
                 let cel_neutral = is_cel_neutral(&env.cmd);
                 let result = {
                     let mut guard = doc.write();
@@ -104,6 +107,16 @@ fn run_applier(
                 history.rollback_actor(&actor, &mut guard, &mut editor, mode);
                 drop(guard);
                 let _ = reply.send(());
+            }
+
+            Envelope::QueryHistory {
+                actor,
+                limit,
+                reply,
+            } => {
+                // History is owned by this loop — no document lock needed.
+                let summaries = history.summaries(actor.as_ref(), limit);
+                let _ = reply.send(summaries);
             }
         }
     }
@@ -166,7 +179,7 @@ fn check_revision(expected: Option<Revision>, revision: &Arc<AtomicU64>) -> Resu
 
 /// Returns `true` if the command is mutating (requires the revision check).
 fn is_mutating(cmd: &Command) -> bool {
-    !matches!(cmd, Command::Undo | Command::Redo)
+    !matches!(cmd, Command::Undo | Command::Redo | Command::UndoEntry { .. })
 }
 
 // ─── Command dispatch ─────────────────────────────────────────────────────
@@ -185,7 +198,11 @@ fn apply_command_inner(
         check_revision(expected_revision, revision)?;
     }
 
-    match cmd {
+    // Capture the label before `cmd` is moved into the match; stamped onto the
+    // committed history entry afterwards.
+    let label = cmd.label();
+
+    let result = match cmd {
         // ── Document ────────────────────────────────────────────────────────
         Command::NewDocument {
             width,
@@ -239,8 +256,9 @@ fn apply_command_inner(
         }
 
         // ── History ─────────────────────────────────────────────────────────
-        Command::Undo => apply_undo(doc, editor, revision, history),
+        Command::Undo => apply_undo(doc, editor, revision, history, actor),
         Command::Redo => apply_redo(doc, editor, revision, history),
+        Command::UndoEntry { id } => apply_undo_entry(doc, editor, revision, history, actor, id),
 
         // ── Draw shapes (F-02 / F-03) ────────────────────────────────────────
         Command::DrawLine {
@@ -470,7 +488,18 @@ fn apply_command_inner(
             let (inv, dir, n) = anim::apply_link_cel(doc, frame, layer, linked_frame)?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
+    };
+
+    // Stamp the command label onto the entry just pushed by `commit` (if any).
+    // The revision guard skips undo/redo/undo_entry, which push no new entry.
+    if let Ok(receipt) = &result {
+        if let Some(entry) = history.last_entry_mut() {
+            if entry.revision == receipt.revision {
+                entry.label = label;
+            }
+        }
     }
+    result
 }
 
 // ─── commit helper ────────────────────────────────────────────────────────
@@ -560,6 +589,7 @@ fn commit(
         revision: new_rev,
         affected,
         ts: Utc::now(),
+        label: "",
     };
     let history_id = entry.id;
     history.push(entry);
@@ -577,8 +607,36 @@ fn apply_undo(
     editor: &mut EditorState,
     revision: &Arc<AtomicU64>,
     history: &mut HistoryStack,
+    actor: Actor,
 ) -> Result<Receipt, CoreError> {
-    let entry = history.undo_global(doc, editor)?;
+    // AI clients undo only their OWN most-recent stroke (actor-scoped); the
+    // human's Ctrl+Z stays global LIFO.
+    let entry = match actor {
+        Actor::Ai(_) => history.undo_for_actor(&actor, doc, editor)?,
+        Actor::Human => history.undo_global(doc, editor)?,
+    };
+    let new_rev = revision.fetch_add(1, Ordering::SeqCst) + 1;
+    let affected = entry.affected;
+    Ok(Receipt {
+        revision: new_rev,
+        affected,
+        history_id: entry.id,
+    })
+}
+
+/// Surgically undo a specific past entry by id (MCP `undo_command`).
+///
+/// The entry must be owned by `actor`; the engine restores the pixels beneath
+/// it and replays later non-conflicting commands.
+fn apply_undo_entry(
+    doc: &mut Document,
+    editor: &mut EditorState,
+    revision: &Arc<AtomicU64>,
+    history: &mut HistoryStack,
+    actor: Actor,
+    id: Uuid,
+) -> Result<Receipt, CoreError> {
+    let entry = history.undo_entry_by_id(id, &actor, doc, editor)?;
     let new_rev = revision.fetch_add(1, Ordering::SeqCst) + 1;
     let affected = entry.affected;
     Ok(Receipt {

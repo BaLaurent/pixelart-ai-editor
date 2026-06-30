@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use parking_lot::{Mutex, RwLock};
 
-use drawkov_model::{AuditEntry, AuditKind, AuditSink, CommandSink, DocRead, MacroDef};
+use drawkov_model::{AuditEntry, AuditKind, AuditSink, CommandSink, DocRead, HistoryRead, MacroDef};
 use drawkov_security::{ConsentStore, RateLimiter, Token};
 use rmcp::{
     handler::server::{router::prompt::PromptRouter, router::tool::ToolRouter},
@@ -31,6 +31,8 @@ pub struct DrawkovMcp {
     pub(crate) sink: Arc<dyn CommandSink>,
     /// Read interface over the live document.
     pub(crate) doc: Arc<dyn DocRead>,
+    /// Read interface over the undo history (powers `get_history`).
+    pub(crate) history: Arc<dyn HistoryRead>,
     /// Audit record sink.
     pub(crate) audit: Arc<dyn AuditSink>,
     /// Per-client consent registry.
@@ -58,6 +60,7 @@ impl DrawkovMcp {
     pub fn new(
         sink: Arc<dyn CommandSink>,
         doc: Arc<dyn DocRead>,
+        history: Arc<dyn HistoryRead>,
         audit: Arc<dyn AuditSink>,
         consent: Arc<ConsentStore>,
         rate: Arc<RateLimiter>,
@@ -78,6 +81,7 @@ impl DrawkovMcp {
         Self {
             sink,
             doc,
+            history,
             audit,
             consent,
             rate,
@@ -184,7 +188,10 @@ impl ServerHandler for DrawkovMcp {
                  art and selection/blit (select_region, copy, paste, move_selection) to reuse \
                  regions. import_image is only for genuine external raster assets (it adds a \
                  layer per call). Read resources canvas://grid, canvas://preview.png, \
-                 canvas://layers, canvas://frames, canvas://palette for current state.",
+                 canvas://layers, canvas://frames, canvas://palette for current state. \
+                 To fix a mistake, call undo_command with the history_id from that stroke's \
+                 receipt (it restores what was underneath) — prefer it over erasing or \
+                 redrawing; get_history lists your recent undoable strokes.",
             )
     }
 
@@ -264,12 +271,13 @@ mod tests {
         fn accepts_no_path(
             sink: Arc<dyn CommandSink>,
             doc: Arc<dyn DocRead>,
+            history: Arc<dyn HistoryRead>,
             audit: Arc<dyn AuditSink>,
             consent: Arc<ConsentStore>,
             rate: Arc<RateLimiter>,
             token: Arc<RwLock<Token>>,
         ) -> DrawkovMcp {
-            DrawkovMcp::new(sink, doc, audit, consent, rate, token)
+            DrawkovMcp::new(sink, doc, history, audit, consent, rate, token)
         }
         let _ = accepts_no_path;
     }

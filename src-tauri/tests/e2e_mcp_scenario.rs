@@ -17,9 +17,11 @@ use arc_swap::ArcSwap;
 use parking_lot::{Mutex, RwLock};
 
 use drawkov_core::start_engine_blank;
-use drawkov_lib::state::{AppCommandSink, AppDocRead, EngineHandles};
+use drawkov_lib::state::{AppCommandSink, AppDocRead, AppHistoryRead, EngineHandles};
 use drawkov_mcp::{build_service, DrawkovMcp, McpConfig};
-use drawkov_model::{AuditEntry, AuditKind, AuditSink, ColorMode, CommandSink, DocRead, Settings};
+use drawkov_model::{
+    AuditEntry, AuditKind, AuditSink, ColorMode, CommandSink, DocRead, HistoryRead, Settings,
+};
 use drawkov_security::{generate_token, ConsentStore, RateLimiter};
 use drawkov_testkit::client::{McpClientConfig, McpTestClient};
 use serde_json::json;
@@ -49,6 +51,7 @@ async fn spawn_server() -> Harness {
     let handles = Arc::new(ArcSwap::new(Arc::new(EngineHandles { engine, sink })));
     let app_sink: Arc<dyn CommandSink> = Arc::new(AppCommandSink(Arc::clone(&handles)));
     let app_doc: Arc<dyn DocRead> = Arc::new(AppDocRead(Arc::clone(&handles)));
+    let app_history: Arc<dyn HistoryRead> = Arc::new(AppHistoryRead(Arc::clone(&handles)));
 
     let audit = Arc::new(RecordingAudit::default());
     let audit_dyn: Arc<dyn AuditSink> = audit.clone();
@@ -61,11 +64,11 @@ async fn spawn_server() -> Harness {
     let mcp = DrawkovMcp::new(
         app_sink,
         app_doc,
+        app_history,
         audit_dyn,
         Arc::clone(&consent),
         rate,
         Arc::clone(&token_arc),
-        settings,
     );
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -341,4 +344,129 @@ async fn e2e_full_mcp_draw_scenario() {
         after_deny.is_err(),
         "action after blacklist must be blocked"
     );
+}
+
+/// End-to-end proof of the surgical-undo feature over the REAL MCP HTTP stack:
+/// `get_history` lists the AI's strokes, `undo_command` removes a specific
+/// non-top stroke by id (restoring what was underneath), and plain `undo` is
+/// actor-scoped.
+#[tokio::test]
+async fn e2e_surgical_undo_via_mcp() {
+    let h = spawn_server().await;
+    let mut client = McpTestClient::new(McpClientConfig::localhost(h.port, h.token.clone()));
+    client.initialize().await.expect("initialize");
+    let session = client.session_id().expect("session id").to_string();
+
+    // The new tools are advertised over the wire.
+    let tools = client.list_tools().await.expect("list_tools");
+    for t in ["undo_command", "get_history"] {
+        assert!(tools.iter().any(|x| x.name == t), "{t} must be advertised");
+    }
+
+    // Default-allow once any deny is cleared.
+    h.consent.revoke(&session);
+    client
+        .call_tool(
+            "new_document",
+            json!({"width":16,"height":16,"color_mode":"rgba"}),
+        )
+        .await
+        .expect("new_document");
+
+    // Pull a field out of a tool-call receipt / read the first returned pixel.
+    let receipt_str = |r: &serde_json::Value, key: &str| -> String {
+        let text = r["content"][0]["text"].as_str().expect("receipt text");
+        let v: serde_json::Value = serde_json::from_str(text).expect("receipt json");
+        v[key].as_str().expect("string field").to_string()
+    };
+    let read_px = |r: &serde_json::Value| -> Option<String> {
+        let text = r["content"][0]["text"].as_str()?;
+        let v: serde_json::Value = serde_json::from_str(text).ok()?;
+        v["pixels"][0].as_str().map(|s| s.to_ascii_lowercase())
+    };
+
+    // Two strokes; capture each history_id from its receipt.
+    let ra = client
+        .call_tool("draw_pixel", json!({"x":2,"y":2,"color":"#0000ffff"}))
+        .await
+        .expect("draw A");
+    let id_a = receipt_str(&ra, "history_id");
+    let rb = client
+        .call_tool("draw_pixel", json!({"x":7,"y":7,"color":"#00ff00ff"}))
+        .await
+        .expect("draw B");
+    let id_b = receipt_str(&rb, "history_id");
+    assert_ne!(id_a, id_b, "each stroke gets its own history id");
+
+    // get_history lists both, newest-first, labeled.
+    let hist = client
+        .call_tool("get_history", json!({}))
+        .await
+        .expect("get_history");
+    let entries: serde_json::Value =
+        serde_json::from_str(hist["content"][0]["text"].as_str().expect("history text"))
+            .expect("history json");
+    let arr = entries.as_array().expect("history is an array");
+    assert_eq!(arr.len(), 2, "both strokes in history");
+    assert_eq!(arr[0]["id"].as_str(), Some(id_b.as_str()), "newest first");
+    assert_eq!(arr[0]["label"].as_str(), Some("draw_pixel"));
+    assert_eq!(arr[0]["actor"].as_str().map(|s| s.starts_with("ai:")), Some(true));
+    assert_eq!(arr[1]["id"].as_str(), Some(id_a.as_str()));
+
+    // Surgically undo the FIRST (now non-top) stroke by id.
+    client
+        .call_tool("undo_command", json!({"history_id": id_a}))
+        .await
+        .expect("undo_command must succeed");
+
+    // (2,2) restored to transparent; (7,7) still green — no redraw needed.
+    let p_a = client
+        .call_tool("get_pixels", json!({"x":2,"y":2,"w":1,"h":1}))
+        .await
+        .expect("get A");
+    let p_b = client
+        .call_tool("get_pixels", json!({"x":7,"y":7,"w":1,"h":1}))
+        .await
+        .expect("get B");
+    assert_eq!(
+        read_px(&p_a).as_deref(),
+        Some("#00000000"),
+        "stroke A surgically removed (underlying transparent restored)"
+    );
+    assert_eq!(
+        read_px(&p_b).as_deref(),
+        Some("#00ff00ff"),
+        "later stroke B preserved"
+    );
+
+    // History now shows only B.
+    let hist2 = client
+        .call_tool("get_history", json!({}))
+        .await
+        .expect("get_history 2");
+    let arr2: serde_json::Value =
+        serde_json::from_str(hist2["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(arr2.as_array().map(|a| a.len()), Some(1));
+    assert_eq!(arr2[0]["id"].as_str(), Some(id_b.as_str()));
+
+    // Plain `undo` is actor-scoped: removes the AI's now-most-recent stroke (B).
+    client.call_tool("undo", json!({})).await.expect("undo");
+    let p_b2 = client
+        .call_tool("get_pixels", json!({"x":7,"y":7,"w":1,"h":1}))
+        .await
+        .expect("get B2");
+    assert_eq!(
+        read_px(&p_b2).as_deref(),
+        Some("#00000000"),
+        "actor-scoped undo removed B"
+    );
+
+    // A well-formed but unknown history_id is rejected.
+    let bogus = client
+        .call_tool(
+            "undo_command",
+            json!({"history_id":"00000000-0000-0000-0000-000000000000"}),
+        )
+        .await;
+    assert!(bogus.is_err(), "unknown history_id must be rejected");
 }
