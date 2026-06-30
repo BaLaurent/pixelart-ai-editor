@@ -129,7 +129,9 @@ pub fn apply_move_selection(
         let dx2 = sx as i64 + dx as i64;
         let dy2 = sy as i64 + dy as i64;
         if dx2 >= 0 && dy2 >= 0 && (dx2 as u32) < w && (dy2 as u32) < h {
-            dest_writes.push((dx2 as u32, dy2 as u32, raw));
+            if raw != [0u8; 4] {
+                dest_writes.push((dx2 as u32, dy2 as u32, raw));
+            }
             new_pixels.insert((dx2 as u32, dy2 as u32));
         }
     }
@@ -240,7 +242,9 @@ pub fn apply_transform_selection(
             TransformOp::RotateCcw => (x_min as i64 + ry, y_min as i64 + (bbox_w - 1 - rx)),
         };
         if dx2 >= 0 && dy2 >= 0 && (dx2 as u32) < w && (dy2 as u32) < h {
-            dest_writes.push((dx2 as u32, dy2 as u32, raw));
+            if raw != [0u8; 4] {
+                dest_writes.push((dx2 as u32, dy2 as u32, raw));
+            }
             new_pixels.insert((dx2 as u32, dy2 as u32));
         }
     }
@@ -366,7 +370,9 @@ pub fn apply_scale_selection(
                     let raw = color_map[&(sx, sy)];
                     let dest_x = dest_x64 as u32;
                     let dest_y = dest_y64 as u32;
-                    dest_writes.push((dest_x, dest_y, raw));
+                    if raw != [0u8; 4] {
+                        dest_writes.push((dest_x, dest_y, raw));
+                    }
                     new_pixels.insert((dest_x, dest_y));
                 }
             }
@@ -1286,6 +1292,90 @@ mod tests {
             editor.selection.as_ref().unwrap().bounds(),
             Some((1, 1, 2, 2)),
             "selection bounds restored after undo"
+        );
+    }
+
+    // TC-SEL-23: MoveSelection — transparent selected cell must NOT erase an existing pixel at the destination.
+    //
+    // Root-cause regression: before the fix, every selected pixel (including transparent ones) was
+    // unconditionally pushed into dest_writes and stamped via buf.set, overwriting pre-existing
+    // non-selected pixels with [0,0,0,0].
+    #[test]
+    fn move_selection_transparent_cell_preserves_dest_pixel() {
+        let mut doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        // A: opaque red pixel at (1,1), part of the selection.
+        paint(&mut doc, 1, 1, 255, 0, 0);
+        // B: existing green pixel at (3,3), NOT in the selection.
+        paint(&mut doc, 3, 3, 0, 200, 50);
+        // Select two pixels: (1,1) is opaque; (2,2) is transparent.
+        apply_select_mask(
+            &doc,
+            &mut editor,
+            None,
+            vec![Coord { x: 1, y: 1 }, Coord { x: 2, y: 2 }],
+        )
+        .unwrap();
+        // Move by (1,1): (1,1)→(2,2), (2,2)→(3,3).
+        // The transparent cell at (2,2) translates to (3,3) where B lives.
+        apply_move_selection(&mut doc, &mut editor, 1, 1).unwrap();
+        // A erased at source.
+        assert_eq!(doc.cels[0].buffer.get(1, 1), None, "source A erased");
+        // A written at its destination.
+        assert_eq!(
+            doc.cels[0].buffer.get(2, 2),
+            Some([255, 0, 0, 255]),
+            "A written at dest (2,2)"
+        );
+        // B must be preserved — the transparent blit must not erase it.
+        assert_eq!(
+            doc.cels[0].buffer.get(3, 3),
+            Some([0, 200, 50, 255]),
+            "B preserved: transparent selected cell must not overwrite existing dest pixel"
+        );
+    }
+
+    // TC-SEL-24: TransformSelection (RotateCw) — transparent selected cell must NOT erase
+    // an existing pixel that lies at the rotation destination.
+    //
+    // Setup: select region (1,1)-(2,1); only (1,1) is painted opaque red; (2,1) is transparent.
+    // RotateCw maps (1,1)→(1,1) and (2,1)→(1,2).
+    // B is painted at (1,2) BEFORE the rotate; it is not in the selection.
+    // After the fix the transparent (2,1) is filtered and B at (1,2) survives.
+    #[test]
+    fn transform_selection_transparent_cell_preserves_dest_pixel() {
+        let mut doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        // A: opaque red at (1,1) — selected.
+        paint(&mut doc, 1, 1, 255, 0, 0);
+        // B: existing blue at (1,2) — NOT selected.
+        paint(&mut doc, 1, 2, 0, 0, 255);
+        // Select region (1,1)-(2,1): includes (1,1) [opaque] and (2,1) [transparent].
+        apply_select_region(
+            &doc,
+            &mut editor,
+            None,
+            Coord { x: 1, y: 1 },
+            Coord { x: 2, y: 1 },
+        )
+        .unwrap();
+        // RotateCw with bbox_w=2, bbox_h=1:
+        //   (1,1): rx=0, ry=0 → (1+0, 1+0) = (1,1)  [opaque, stays]
+        //   (2,1): rx=1, ry=0 → (1+0, 1+1) = (1,2)  [transparent, must NOT erase B]
+        apply_transform_selection(&mut doc, &mut editor, TransformOp::RotateCw).unwrap();
+        // (2,1) erased as source (was transparent, no visual change).
+        assert_eq!(doc.cels[0].buffer.get(2, 1), None, "transparent source cleared");
+        // A re-written at (1,1) (maps to itself).
+        assert_eq!(
+            doc.cels[0].buffer.get(1, 1),
+            Some([255, 0, 0, 255]),
+            "A preserved at (1,1)"
+        );
+        // B must survive — the transparent blit of (2,1)→(1,2) must not erase it.
+        assert_eq!(
+            doc.cels[0].buffer.get(1, 2),
+            Some([0, 0, 255, 255]),
+            "B preserved: transparent selected cell must not overwrite existing dest pixel"
         );
     }
 
