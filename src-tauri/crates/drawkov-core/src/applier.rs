@@ -209,7 +209,14 @@ fn apply_command_inner(
             height,
             mode,
             palette,
-        } => apply_new_document(doc, revision, history, width, height, mode, palette),
+        } => {
+            // Clear the stale selection from the previous document before the reset.
+            // Draws are clipped to the active selection, so a leftover selection would
+            // mask all pixels on the new (empty) document to nothing (affected:0).
+            // NewDocument clears history too, so no history patch is needed.
+            editor.selection = None;
+            apply_new_document(doc, revision, history, width, height, mode, palette)
+        }
 
         // ── Pixel ops ───────────────────────────────────────────────────────
         Command::DrawPixel {
@@ -764,4 +771,101 @@ fn default_palette() -> Vec<[u8; 4]> {
         [0, 128, 128, 255],   // 14: teal
         [128, 128, 128, 255], // 15: grey
     ]
+}
+
+// ─── Tests ────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history::HistoryStack;
+    use crate::state::{EditorState, SelectionRegion};
+
+    /// Regression test for: new_document leaves a stale selection in EditorState.
+    ///
+    /// Before the fix, `apply_new_document` never received `editor` and so never
+    /// cleared `editor.selection`. A subsequent draw would be clipped by the
+    /// stale selection (which references the old document's layer/coords) and
+    /// produce `affected:0` — a silent no-op.
+    ///
+    /// After the fix, `editor.selection` must be `None` after `NewDocument`.
+    #[test]
+    fn new_document_clears_stale_selection() {
+        let mut doc = create_initial_document(8, 8, ColorMode::Rgba, None);
+        let revision = Arc::new(AtomicU64::new(0));
+        let mut history = HistoryStack::new(100);
+        let mut editor = EditorState::default();
+
+        // Inject a stale selection (as if the user had selected something before
+        // issuing new_document via MCP/keyboard).
+        editor.selection = Some(SelectionRegion::from_rect(0, (0, 0), (3, 3), 8, 8));
+        assert!(
+            editor.selection.is_some(),
+            "pre-condition: selection must be set before the command"
+        );
+
+        apply_command_inner(
+            &mut doc,
+            &mut editor,
+            &revision,
+            &mut history,
+            Actor::Human,
+            Command::NewDocument {
+                width: 16,
+                height: 16,
+                mode: ColorMode::Rgba,
+                palette: None,
+            },
+            None,
+        )
+        .unwrap();
+
+        // The stale selection MUST be cleared; if it persists, any draw on the
+        // new document is silently masked to nothing (affected:0).
+        assert!(
+            editor.selection.is_none(),
+            "new_document must clear editor.selection; stale selection masks all draws to nothing"
+        );
+    }
+
+    /// Clipboard is intentionally preserved across new_document (cross-document
+    /// paste is a valid workflow). Verify it is untouched.
+    #[test]
+    fn new_document_preserves_clipboard() {
+        use crate::state::ClipboardBuffer;
+
+        let mut doc = create_initial_document(8, 8, ColorMode::Rgba, None);
+        let revision = Arc::new(AtomicU64::new(0));
+        let mut history = HistoryStack::new(100);
+        let mut editor = EditorState::default();
+
+        // Put something in the clipboard.
+        editor.clipboard = Some(ClipboardBuffer {
+            width: 2,
+            height: 2,
+            buffer: PixelBuffer::new(2, 2),
+            color_mode: ColorMode::Rgba,
+        });
+
+        apply_command_inner(
+            &mut doc,
+            &mut editor,
+            &revision,
+            &mut history,
+            Actor::Human,
+            Command::NewDocument {
+                width: 4,
+                height: 4,
+                mode: ColorMode::Rgba,
+                palette: None,
+            },
+            None,
+        )
+        .unwrap();
+
+        assert!(
+            editor.clipboard.is_some(),
+            "clipboard must be preserved across new_document (cross-document paste is valid)"
+        );
+    }
 }
