@@ -163,6 +163,13 @@
   let strokeFilled = 0;
   /** True while a live stroke/shape preview should be blitted by the overlay. */
   let strokeActive = $state(false);
+  /**
+   * Bumped each time {@link updateLiveStroke} mutates the in-place `strokeBuffer`.
+   * Shape tools (rect/ellipse/line/curve) re-rasterise the buffer on every move
+   * without flipping `strokeActive`, so this revision is what makes those
+   * in-place mutations observable to the overlay repaint effect.
+   */
+  let strokeRev = $state(0);
   /** Live selection marquee/path preview during a select drag, or null. */
   let selPreview = $state<SelectionPreview | null>(null);
   /** Membership set of the committed selection mask, for clipping live previews. */
@@ -439,6 +446,9 @@
   // Repaint the cursor / live-stroke overlay whenever the view, brush, pointer,
   // or in-progress stroke changes.
   $effect(() => {
+    // `strokeRev` ties the in-place strokeBuffer mutations into this effect's
+    // dependency set so shape-tool drags repaint live (not just on commit).
+    void strokeRev;
     renderOverlayNow();
   });
 
@@ -657,6 +667,7 @@
         bctx.fillRect(p.x, p.y, 1, 1);
       }
       strokeFilled = stroke.pixels.length;
+      strokeRev++;
       return;
     }
 
@@ -672,6 +683,7 @@
       }
       strokeFilled = 0;
       strokeActive = true;
+      strokeRev++;
       return;
     }
 
