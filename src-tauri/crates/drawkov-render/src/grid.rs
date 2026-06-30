@@ -167,7 +167,11 @@ fn grid_text_rgba(
     const TOKENS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     let mut color_to_token: BTreeMap<[u8; 4], char> = BTreeMap::new();
     for (i, (color, _)) in color_set.iter().enumerate() {
-        let ch = if i < TOKENS.len() { TOKENS[i] as char } else { '*' };
+        let ch = if i < TOKENS.len() {
+            TOKENS[i] as char
+        } else {
+            '*'
+        };
         color_to_token.insert(*color, ch);
     }
 
@@ -656,7 +660,12 @@ mod tests {
         // Marks at (10,10), (200,10), (10,200), (200,200) map to output cells
         // (2,2), (50,2), (2,50), (50,50) — one per quadrant.
         let doc = big_quad_doc();
-        let win = GridWindow { x: 0, y: 0, w: 256, h: 256 };
+        let win = GridWindow {
+            x: 0,
+            y: 0,
+            w: 256,
+            h: 256,
+        };
         let text = grid_text(&doc, 1, win);
 
         let header = &text[..text.find('\n').unwrap()];
@@ -670,17 +679,21 @@ mod tests {
         );
 
         // Collect pixel rows (lines between header and the blank separator before LEGEND).
-        let pixel_rows: Vec<&str> = text
-            .lines()
-            .skip(1)
-            .take_while(|l| !l.is_empty())
-            .collect();
+        let pixel_rows: Vec<&str> = text.lines().skip(1).take_while(|l| !l.is_empty()).collect();
         assert_eq!(pixel_rows.len(), 64, "must have exactly 64 output rows");
 
-        let quadrant_has_token = |rows: &[&str], row_start: usize, row_end: usize, col_start: usize, col_end: usize| -> bool {
-            rows[row_start..row_end]
-                .iter()
-                .any(|r| r.chars().skip(col_start).take(col_end - col_start).any(|c| c != '.'))
+        let quadrant_has_token = |rows: &[&str],
+                                  row_start: usize,
+                                  row_end: usize,
+                                  col_start: usize,
+                                  col_end: usize|
+         -> bool {
+            rows[row_start..row_end].iter().any(|r| {
+                r.chars()
+                    .skip(col_start)
+                    .take(col_end - col_start)
+                    .any(|c| c != '.')
+            })
         };
 
         assert!(

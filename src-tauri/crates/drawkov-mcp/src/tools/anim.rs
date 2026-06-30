@@ -139,7 +139,10 @@ impl DrawkovMcp {
     }
 
     /// Duplicate a frame.
-    #[tool(name = "duplicate_frame", description = "Duplicate a frame, deep-copying all cels. Use this (not add_frame) to carry existing art across animation frames.")]
+    #[tool(
+        name = "duplicate_frame",
+        description = "Duplicate a frame, deep-copying all cels. Use this (not add_frame) to carry existing art across animation frames."
+    )]
     pub async fn duplicate_frame_tool(
         &self,
         params: Parameters<DuplicateFrameParams>,

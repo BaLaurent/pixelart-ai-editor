@@ -415,9 +415,18 @@ mod tests {
                 layer: None,
                 frame: None,
                 pixels: vec![
-                    PixelEntry { at: Coord { x: 2, y: 3 }, color: Color::Rgba(1, 2, 3, 255) },
-                    PixelEntry { at: Coord { x: 9, y: 5 }, color: Color::Rgba(4, 5, 6, 255) },
-                    PixelEntry { at: Coord { x: 5, y: 8 }, color: Color::Rgba(7, 8, 9, 255) },
+                    PixelEntry {
+                        at: Coord { x: 2, y: 3 },
+                        color: Color::Rgba(1, 2, 3, 255),
+                    },
+                    PixelEntry {
+                        at: Coord { x: 9, y: 5 },
+                        color: Color::Rgba(4, 5, 6, 255),
+                    },
+                    PixelEntry {
+                        at: Coord { x: 5, y: 8 },
+                        color: Color::Rgba(7, 8, 9, 255),
+                    },
                 ],
             },
             None,
@@ -430,16 +439,29 @@ mod tests {
         assert_eq!(d.rect, (2, 3, 8, 6));
 
         // 2. ClearSelection is cel-neutral → zero-size rect (no cel work).
-        sink.submit(Actor::Human, Command::ClearSelection, None).unwrap();
+        sink.submit(Actor::Human, Command::ClearSelection, None)
+            .unwrap();
         let notif = rx.recv().unwrap();
-        let d = notif.dirty.expect("selection edit still reports a (zero-rect) hint");
+        let d = notif
+            .dirty
+            .expect("selection edit still reports a (zero-rect) hint");
         assert_eq!(d.rect, (0, 0, 0, 0));
 
         // 3. A structural layer op → None (full reload).
-        sink.submit(Actor::Human, Command::NewLayer { name: None, above: None }, None)
-            .unwrap();
+        sink.submit(
+            Actor::Human,
+            Command::NewLayer {
+                name: None,
+                above: None,
+            },
+            None,
+        )
+        .unwrap();
         let notif = rx.recv().unwrap();
-        assert!(notif.dirty.is_none(), "structural op must force a full reload");
+        assert!(
+            notif.dirty.is_none(),
+            "structural op must force a full reload"
+        );
     }
 
     // TC-ENG-04: N producers → all applied, revision = N*M, per-producer order preserved.
@@ -844,8 +866,14 @@ mod tests {
             None,
         )
         .unwrap();
-        sink.submit(ai, Command::UndoEntry { id: first.history_id }, None)
-            .unwrap();
+        sink.submit(
+            ai,
+            Command::UndoEntry {
+                id: first.history_id,
+            },
+            None,
+        )
+        .unwrap();
         let snap = engine.snapshot();
         assert_eq!(
             snap.get_pixels(2, 2, 1, 1).unwrap(),
@@ -935,7 +963,13 @@ mod tests {
             .unwrap();
         // Surgically undoing the earlier pixel must fail loudly rather than
         // silently no-op and leave the stroke on screen.
-        let result = sink.submit(ai, Command::UndoEntry { id: first.history_id }, None);
+        let result = sink.submit(
+            ai,
+            Command::UndoEntry {
+                id: first.history_id,
+            },
+            None,
+        );
         assert!(
             matches!(result, Err(CoreError::InvalidParams(_))),
             "expected InvalidParams, got {result:?}"

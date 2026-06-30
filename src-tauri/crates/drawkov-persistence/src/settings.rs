@@ -106,7 +106,10 @@ mod tests {
     #[test]
     fn settings_typed_overwrites_previous() {
         let db = Db::open_in_memory().unwrap();
-        let mut s = Settings { history_limit: 10, ..Settings::default() };
+        let mut s = Settings {
+            history_limit: 10,
+            ..Settings::default()
+        };
         db.settings_store(&s).unwrap();
 
         s.history_limit = 999;

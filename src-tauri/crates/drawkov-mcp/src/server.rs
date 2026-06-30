@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use parking_lot::{Mutex, RwLock};
 
-use drawkov_model::{AuditEntry, AuditKind, AuditSink, CommandSink, DocRead, HistoryRead, MacroDef};
+use drawkov_model::{
+    AuditEntry, AuditKind, AuditSink, CommandSink, DocRead, HistoryRead, MacroDef,
+};
 use drawkov_security::{ConsentStore, RateLimiter, Token};
 use rmcp::{
     handler::server::{router::prompt::PromptRouter, router::tool::ToolRouter},

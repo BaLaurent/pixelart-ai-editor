@@ -801,7 +801,10 @@ mod tests {
     fn set_layer_visible_affected_count() {
         let mut doc = make_two_layer_doc();
         let (_, _, n) = apply_set_layer_visible(&mut doc, 0, false).unwrap();
-        assert_eq!(n, 1, "set_layer_visible must report 1 structural unit affected");
+        assert_eq!(
+            n, 1,
+            "set_layer_visible must report 1 structural unit affected"
+        );
     }
 
     // TC-LAYER-20: ImportLayer adds a filled top layer; undo restores prior state.

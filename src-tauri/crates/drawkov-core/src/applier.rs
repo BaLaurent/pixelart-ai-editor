@@ -179,7 +179,10 @@ fn check_revision(expected: Option<Revision>, revision: &Arc<AtomicU64>) -> Resu
 
 /// Returns `true` if the command is mutating (requires the revision check).
 fn is_mutating(cmd: &Command) -> bool {
-    !matches!(cmd, Command::Undo | Command::Redo | Command::UndoEntry { .. })
+    !matches!(
+        cmd,
+        Command::Undo | Command::Redo | Command::UndoEntry { .. }
+    )
 }
 
 // ─── Command dispatch ─────────────────────────────────────────────────────
@@ -365,8 +368,13 @@ fn apply_command_inner(
             let (inv, dir, n) = selection::apply_transform_selection(doc, editor, op)?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::ScaleSelection { origin, width, height } => {
-            let (inv, dir, n) = selection::apply_scale_selection(doc, editor, origin, width, height)?;
+        Command::ScaleSelection {
+            origin,
+            width,
+            height,
+        } => {
+            let (inv, dir, n) =
+                selection::apply_scale_selection(doc, editor, origin, width, height)?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
 

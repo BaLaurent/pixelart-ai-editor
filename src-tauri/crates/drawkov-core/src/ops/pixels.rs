@@ -374,8 +374,20 @@ pub fn apply_set_pixels_raw(
     }
 
     if kept.is_empty() {
-        let empty = PixelPatch { layer_idx, frame_idx, pixels: vec![] };
-        return Ok((empty.clone(), PixelPatch { layer_idx, frame_idx, pixels: vec![] }, 0));
+        let empty = PixelPatch {
+            layer_idx,
+            frame_idx,
+            pixels: vec![],
+        };
+        return Ok((
+            empty.clone(),
+            PixelPatch {
+                layer_idx,
+                frame_idx,
+                pixels: vec![],
+            },
+            0,
+        ));
     }
 
     // ── 5. Capture inverse patch (old values for kept entries) ────────────
@@ -781,21 +793,42 @@ mod tests {
         let mut doc = make_rgba_doc(4, 4);
         let entries = vec![
             // in-bounds
-            PixelEntry { at: Coord { x: 0, y: 0 }, color: Color::Rgba(1, 2, 3, 255) },
-            PixelEntry { at: Coord { x: 3, y: 3 }, color: Color::Rgba(4, 5, 6, 255) },
+            PixelEntry {
+                at: Coord { x: 0, y: 0 },
+                color: Color::Rgba(1, 2, 3, 255),
+            },
+            PixelEntry {
+                at: Coord { x: 3, y: 3 },
+                color: Color::Rgba(4, 5, 6, 255),
+            },
             // OOB: x == width (edge, exclusive)
-            PixelEntry { at: Coord { x: 4, y: 0 }, color: Color::Rgba(7, 8, 9, 255) },
+            PixelEntry {
+                at: Coord { x: 4, y: 0 },
+                color: Color::Rgba(7, 8, 9, 255),
+            },
             // OOB: y == height (edge, exclusive)
-            PixelEntry { at: Coord { x: 0, y: 4 }, color: Color::Rgba(10, 11, 12, 255) },
+            PixelEntry {
+                at: Coord { x: 0, y: 4 },
+                color: Color::Rgba(10, 11, 12, 255),
+            },
             // OOB: far outside
-            PixelEntry { at: Coord { x: 100, y: 100 }, color: Color::Rgba(0, 0, 0, 255) },
+            PixelEntry {
+                at: Coord { x: 100, y: 100 },
+                color: Color::Rgba(0, 0, 0, 255),
+            },
         ];
         let (_, _, affected) = apply_set_pixels_raw(&mut doc, None, 0, entries).unwrap();
         // 2 in-bounds, 3 clipped.
         assert_eq!(affected, 2, "exactly 2 in-bounds entries should be written");
         // Verify pixels were actually written.
-        assert!(doc.cels[0].buffer.get(0, 0).is_some(), "(0,0) must be written");
-        assert!(doc.cels[0].buffer.get(3, 3).is_some(), "(3,3) must be written");
+        assert!(
+            doc.cels[0].buffer.get(0, 0).is_some(),
+            "(0,0) must be written"
+        );
+        assert!(
+            doc.cels[0].buffer.get(3, 3).is_some(),
+            "(3,3) must be written"
+        );
     }
 
     // TC-PIX-RECT: get_cel_pixels_rect_from_doc matches the window of the full cel.
@@ -807,9 +840,18 @@ mod tests {
             None,
             0,
             vec![
-                PixelEntry { at: Coord { x: 2, y: 3 }, color: Color::Rgba(10, 20, 30, 255) },
-                PixelEntry { at: Coord { x: 4, y: 5 }, color: Color::Rgba(40, 50, 60, 255) },
-                PixelEntry { at: Coord { x: 3, y: 4 }, color: Color::Rgba(70, 80, 90, 255) },
+                PixelEntry {
+                    at: Coord { x: 2, y: 3 },
+                    color: Color::Rgba(10, 20, 30, 255),
+                },
+                PixelEntry {
+                    at: Coord { x: 4, y: 5 },
+                    color: Color::Rgba(40, 50, 60, 255),
+                },
+                PixelEntry {
+                    at: Coord { x: 3, y: 4 },
+                    color: Color::Rgba(70, 80, 90, 255),
+                },
             ],
         )
         .unwrap();
@@ -1107,7 +1149,11 @@ mod tests {
 
         // Build a 2-frame, 1-layer RGBA doc (frame 0 = active, frame 1 = link target).
         let mut doc = make_rgba_doc(4, 4);
-        let frame1 = Frame { id: Uuid::new_v4(), index: 1, duration_ms: 100 };
+        let frame1 = Frame {
+            id: Uuid::new_v4(),
+            index: 1,
+            duration_ms: 100,
+        };
         let frame1_id = frame1.id;
         let layer_id = doc.layers[0].id;
         doc.frames.push(frame1);

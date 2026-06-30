@@ -10,8 +10,8 @@ use rmcp::{
     tool, tool_router, Peer, RoleServer,
 };
 
-use crate::{error::core_to_mcp, server::DrawkovMcp};
 use crate::tools::brush::{self, BrushPattern, DitherOpts};
+use crate::{error::core_to_mcp, server::DrawkovMcp};
 
 // ─── Extension marker ────────────────────────────────────────────────────────
 
@@ -199,16 +199,28 @@ pub struct BrushStrokeParams {
     pub points: Vec<PointParam>,
     pub color: String,
     /// Brush radius. 1 = single pixel, 2 = small circle, etc. Default 1.
-    #[serde(default, deserialize_with = "crate::tools::coords::de_opt_u32", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::tools::coords::de_opt_u32",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub size: Option<u32>,
     /// Optional dither pattern; when set, the brush paints only the pattern's cells.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pattern: Option<BrushPattern>,
     /// Pattern repeat period in pixels (>= 1, default 2).
-    #[serde(default, deserialize_with = "crate::tools::coords::de_opt_u32", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::tools::coords::de_opt_u32",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub spacing: Option<u32>,
     /// Pattern band width in pixels (clamped to [1, spacing], default 1).
-    #[serde(default, deserialize_with = "crate::tools::coords::de_opt_u32", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::tools::coords::de_opt_u32",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub thickness: Option<u32>,
     /// Invert the pattern mask (paint the cells it would otherwise skip).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -687,9 +699,18 @@ impl DrawkovMcp {
                 invert: p.invert.unwrap_or(false),
             }
         });
-        let points: Vec<Coord> = p.points.iter().map(|pt| Coord { x: pt.x, y: pt.y }).collect();
-        let coords =
-            brush::stroke_pixels(&points, p.size.unwrap_or(1), dither.as_ref(), info.width, info.height);
+        let points: Vec<Coord> = p
+            .points
+            .iter()
+            .map(|pt| Coord { x: pt.x, y: pt.y })
+            .collect();
+        let coords = brush::stroke_pixels(
+            &points,
+            p.size.unwrap_or(1),
+            dither.as_ref(),
+            info.width,
+            info.height,
+        );
         if coords.is_empty() {
             return Err(rmcp::ErrorData::invalid_params(
                 "brush_stroke produced no in-bounds pixels",
@@ -705,7 +726,10 @@ impl DrawkovMcp {
                 None,
             ));
         }
-        let pixels: Vec<PixelEntry> = coords.into_iter().map(|at| PixelEntry { at, color }).collect();
+        let pixels: Vec<PixelEntry> = coords
+            .into_iter()
+            .map(|at| PixelEntry { at, color })
+            .collect();
         let cmd = Command::SetPixels {
             layer: p.layer,
             frame: p.frame,

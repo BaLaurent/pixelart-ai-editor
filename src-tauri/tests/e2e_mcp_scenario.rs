@@ -410,7 +410,10 @@ async fn e2e_surgical_undo_via_mcp() {
     assert_eq!(arr.len(), 2, "both strokes in history");
     assert_eq!(arr[0]["id"].as_str(), Some(id_b.as_str()), "newest first");
     assert_eq!(arr[0]["label"].as_str(), Some("draw_pixel"));
-    assert_eq!(arr[0]["actor"].as_str().map(|s| s.starts_with("ai:")), Some(true));
+    assert_eq!(
+        arr[0]["actor"].as_str().map(|s| s.starts_with("ai:")),
+        Some(true)
+    );
     assert_eq!(arr[1]["id"].as_str(), Some(id_a.as_str()));
 
     // Surgically undo the FIRST (now non-top) stroke by id.

@@ -4,9 +4,9 @@
 //! [`DrawkovMcp`] and an associated extension marker trait (used only to bring
 //! the generated constructor into scope in `DrawkovMcp::new`).
 
-pub mod coords;
 pub mod anim;
 pub mod brush;
+pub mod coords;
 pub mod draw;
 pub mod export;
 pub mod macro_tools;

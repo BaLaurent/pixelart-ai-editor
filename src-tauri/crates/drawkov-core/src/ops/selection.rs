@@ -21,7 +21,7 @@ use crate::history::{MetaPatch, Patch, PixelPatch};
 use crate::ops::pixels::{get_cel_buffer_linked, read_pixel_at_linked};
 use crate::state::{ClipboardBuffer, EditorState, SelectionRegion};
 use crate::validate;
-use drawkov_model::{CoreError, Coord, Document, PixelBuffer, TransformOp};
+use drawkov_model::{Coord, CoreError, Document, PixelBuffer, TransformOp};
 use std::collections::BTreeSet;
 
 // ─── SelectRegion ──────────────────────────────────────────────────────────
@@ -273,8 +273,7 @@ pub fn apply_transform_selection(
         dir_pixels.push((sx, sy, [0u8; 4]));
         inv_pixels.push((sx, sy, old_src));
     }
-    for (&(dx2, dy2, new_color), &(_, _, old_dst)) in
-        dest_writes.iter().zip(old_dest_values.iter())
+    for (&(dx2, dy2, new_color), &(_, _, old_dst)) in dest_writes.iter().zip(old_dest_values.iter())
     {
         dir_pixels.push((dx2, dy2, new_color));
         inv_pixels.push((dx2, dy2, old_dst));
@@ -403,8 +402,7 @@ pub fn apply_scale_selection(
         dir_pixels.push((sx, sy, [0u8; 4]));
         inv_pixels.push((sx, sy, old_src));
     }
-    for (&(dx2, dy2, new_color), &(_, _, old_dst)) in
-        dest_writes.iter().zip(old_dest_values.iter())
+    for (&(dx2, dy2, new_color), &(_, _, old_dst)) in dest_writes.iter().zip(old_dest_values.iter())
     {
         dir_pixels.push((dx2, dy2, new_color));
         inv_pixels.push((dx2, dy2, old_dst));
@@ -544,7 +542,10 @@ pub fn apply_paste(
 
     // The pasted region becomes the new active selection.
     let pasted: BTreeSet<(u32, u32)> = writes.iter().map(|&(x, y, _)| (x, y)).collect();
-    let new_sel = SelectionRegion { layer_idx, pixels: pasted };
+    let new_sel = SelectionRegion {
+        layer_idx,
+        pixels: pasted,
+    };
     editor.selection = Some(new_sel.clone());
 
     let affected = writes.len() as u64;
@@ -963,7 +964,11 @@ mod tests {
         // FlipH: (1,1)→(3,1), (2,1)→(2,1), (3,1)→(1,1).
         apply_transform_selection(&mut doc, &mut editor, TransformOp::FlipH).unwrap();
         // Source pixel moved from (1,1) to (3,1).
-        assert_eq!(doc.cels[0].buffer.get(3, 1), Some([255, 0, 0, 255]), "dest written");
+        assert_eq!(
+            doc.cels[0].buffer.get(3, 1),
+            Some([255, 0, 0, 255]),
+            "dest written"
+        );
         // (1,1) cleared (held transparent from original (3,1)).
         assert_eq!(doc.cels[0].buffer.get(1, 1), None, "source cleared");
         // Selection bounds unchanged (symmetric flip).
@@ -993,7 +998,11 @@ mod tests {
         // (2,1) erased.
         assert_eq!(doc.cels[0].buffer.get(2, 1), None, "source erased");
         // (1,2) written with color from (2,1).
-        assert_eq!(doc.cels[0].buffer.get(1, 2), Some([40, 50, 60, 255]), "rotated dest");
+        assert_eq!(
+            doc.cels[0].buffer.get(1, 2),
+            Some([40, 50, 60, 255]),
+            "rotated dest"
+        );
         // New selection bbox is 1 wide, 2 tall.
         let sel = editor.selection.as_ref().unwrap();
         assert_eq!(sel.bounds(), Some((1, 1, 1, 2)));
@@ -1278,15 +1287,28 @@ mod tests {
             apply_scale_selection(&mut doc, &mut editor, Coord { x: 1, y: 1 }, 3, 3).unwrap();
         // After scale the region has changed.
         assert_ne!(
-            doc.cels[0].buffer.get(2, 2), pre_2_2,
+            doc.cels[0].buffer.get(2, 2),
+            pre_2_2,
             "neighbour pixel should be overwritten by scale"
         );
         // Apply inverse patch (undo).
         apply_history_patch(&mut doc, &mut editor, &inv).unwrap();
         // Byte-for-byte restoration.
-        assert_eq!(doc.cels[0].buffer.get(1, 1), pre_1_1, "source pixel (1,1) restored");
-        assert_eq!(doc.cels[0].buffer.get(2, 2), pre_2_2, "neighbour pixel (2,2) restored");
-        assert_eq!(doc.cels[0].buffer.get(5, 5), pre_5_5, "untouched pixel (5,5) unchanged");
+        assert_eq!(
+            doc.cels[0].buffer.get(1, 1),
+            pre_1_1,
+            "source pixel (1,1) restored"
+        );
+        assert_eq!(
+            doc.cels[0].buffer.get(2, 2),
+            pre_2_2,
+            "neighbour pixel (2,2) restored"
+        );
+        assert_eq!(
+            doc.cels[0].buffer.get(5, 5),
+            pre_5_5,
+            "untouched pixel (5,5) unchanged"
+        );
         // Selection restored to the original 2×2 region.
         assert_eq!(
             editor.selection.as_ref().unwrap().bounds(),
@@ -1364,7 +1386,11 @@ mod tests {
         //   (2,1): rx=1, ry=0 → (1+0, 1+1) = (1,2)  [transparent, must NOT erase B]
         apply_transform_selection(&mut doc, &mut editor, TransformOp::RotateCw).unwrap();
         // (2,1) erased as source (was transparent, no visual change).
-        assert_eq!(doc.cels[0].buffer.get(2, 1), None, "transparent source cleared");
+        assert_eq!(
+            doc.cels[0].buffer.get(2, 1),
+            None,
+            "transparent source cleared"
+        );
         // A re-written at (1,1) (maps to itself).
         assert_eq!(
             doc.cels[0].buffer.get(1, 1),
@@ -1378,5 +1404,4 @@ mod tests {
             "B preserved: transparent selected cell must not overwrite existing dest pixel"
         );
     }
-
 }

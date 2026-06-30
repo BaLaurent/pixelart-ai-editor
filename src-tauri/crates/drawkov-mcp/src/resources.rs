@@ -88,7 +88,12 @@ pub fn read_resource(
 fn read_grid(state: &DrawkovMcp) -> Result<ReadResourceResult, rmcp::ErrorData> {
     // Always span the full canvas; the grid renderer downsamples if needed.
     let doc = state.doc.document_owned();
-    let win = GridWindow { x: 0, y: 0, w: doc.width, h: doc.height };
+    let win = GridWindow {
+        x: 0,
+        y: 0,
+        w: doc.width,
+        h: doc.height,
+    };
     let revision = state.doc.revision();
     let text = grid_text(&doc, revision, win);
     let meta = revision_meta(revision);
