@@ -391,6 +391,27 @@ describe('Selection move + paste', () => {
     expect(emitted('move_selection').at(-1)).toMatchObject({ dx: 1, dy: 0 });
   });
 
+  it('arrow-key nudge carries only the content, not the transparent cells of the selection', async () => {
+    render(App);
+    await settle();
+    // Rectangular selection of 3 cells, but only (5,5) actually holds a pixel.
+    selection.active = true;
+    selection.mask = [{ x: 5, y: 5 }, { x: 6, y: 5 }, { x: 7, y: 5 }];
+    const buf = new Uint8Array(16 * 16 * 4);
+    const idx = (5 * 16 + 5) * 4;
+    buf[idx] = 255; // opaque red at (5,5)
+    buf[idx + 3] = 255;
+    setCel('L1', 0, buf);
+
+    await fireEvent.keyDown(window, { key: 'ArrowRight', bubbles: true });
+
+    expect(emitted('move_selection').at(-1)).toMatchObject({ dx: 1, dy: 0 });
+    // The moved mask hugs content only: (5,5)+1 → (6,5). The transparent
+    // (6,5)/(7,5) cells are dropped — the keyboard twin of the gesture path and
+    // the backend TC-SEL-25 — so a follow-up nudge can't re-absorb a neighbour.
+    expect(selection.mask).toEqual([{ x: 6, y: 5 }]);
+  });
+
   it('Ctrl+V with no cursor pastes at the canvas centre, reselects the footprint, and arms the move tool', async () => {
     render(App);
     await settle();
@@ -482,6 +503,33 @@ describe('Selection move + paste', () => {
     const moves = emitted('move_selection');
     expect(moves).toHaveLength(1);
     expect(moves[0]).toMatchObject({ dx: 3, dy: 0 });
+  });
+
+  it('a move-tool drag carries only the content, not the transparent cells of the selection', async () => {
+    const { getByTestId } = render(App);
+    await settle();
+    view.zoom = 1;
+    view.panX = 0;
+    view.panY = 0;
+    view.activeTool = 'move';
+    // Rectangular selection of 3 cells, but only (5,5) actually holds a pixel.
+    selection.active = true;
+    selection.mask = [{ x: 5, y: 5 }, { x: 6, y: 5 }, { x: 7, y: 5 }];
+    const buf = new Uint8Array(16 * 16 * 4);
+    const idx = (5 * 16 + 5) * 4;
+    buf[idx] = 255; // opaque red at (5,5)
+    buf[idx + 3] = 255;
+    setCel('L1', 0, buf);
+    const canvas = getByTestId('draw-canvas') as HTMLCanvasElement;
+
+    await fireEvent.pointerDown(canvas, { clientX: 5, clientY: 5, buttons: 1, pointerId: 1 });
+    await fireEvent.pointerMove(canvas, { clientX: 8, clientY: 5, buttons: 1, pointerId: 1 });
+    await fireEvent.pointerUp(canvas,   { clientX: 8, clientY: 5, buttons: 0, pointerId: 1 });
+
+    expect(emitted('move_selection').at(-1)).toMatchObject({ dx: 3, dy: 0 });
+    // The moved selection hugs the content only: (5,5)+3 → (8,5). The transparent
+    // (6,5)/(7,5) cells are dropped so a follow-up drag can't re-absorb a neighbour.
+    expect(selection.mask).toEqual([{ x: 8, y: 5 }]);
   });
 
   it('a move-tool click without dragging emits no move_selection', async () => {

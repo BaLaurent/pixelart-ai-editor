@@ -96,7 +96,10 @@ pub fn apply_clear_selection(
 /// Translate the current selection by `(dx, dy)` pixels.
 ///
 /// Pixels at source positions are erased; they are written at destination
-/// positions (clipped to canvas bounds). The selection mask moves too.
+/// positions (clipped to canvas bounds). The moved selection hugs the
+/// translated content — transparent cells of a rectangular selection are
+/// dropped — so a selection dragged over another element is not re-absorbed
+/// into the mask on the next move.
 pub fn apply_move_selection(
     doc: &mut Document,
     editor: &mut EditorState,
@@ -126,12 +129,17 @@ pub fn apply_move_selection(
     let mut dest_writes: Vec<(u32, u32, [u8; 4])> = Vec::new();
     let mut new_pixels: BTreeSet<(u32, u32)> = BTreeSet::new();
     for &(sx, sy, raw) in &lifted {
+        // Only the lifted CONTENT (non-transparent cells) translates into the
+        // moved selection. Transparent cells of a rectangular selection are
+        // dropped so the mask hugs its content instead of re-absorbing whatever
+        // pixels the rectangle later sweeps over on a subsequent move.
+        if raw == [0u8; 4] {
+            continue;
+        }
         let dx2 = sx as i64 + dx as i64;
         let dy2 = sy as i64 + dy as i64;
         if dx2 >= 0 && dy2 >= 0 && (dx2 as u32) < w && (dy2 as u32) < h {
-            if raw != [0u8; 4] {
-                dest_writes.push((dx2 as u32, dy2 as u32, raw));
-            }
+            dest_writes.push((dx2 as u32, dy2 as u32, raw));
             new_pixels.insert((dx2 as u32, dy2 as u32));
         }
     }
@@ -1402,6 +1410,97 @@ mod tests {
             doc.cels[0].buffer.get(1, 2),
             Some([0, 0, 255, 255]),
             "B preserved: transparent selected cell must not overwrite existing dest pixel"
+        );
+    }
+
+    // TC-SEL-25: A rectangular selection moved over a neighbour must NOT re-absorb it.
+    //
+    // Root-cause regression: the moved mask used to keep every translated cell
+    // (including the rectangle's transparent ones), so after dragging the selection
+    // onto another element the next move lifted that element too ("picked up on the
+    // fly"). The moved mask must hug only the translated content.
+    #[test]
+    fn move_selection_does_not_reabsorb_neighbour() {
+        let mut doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        // RED content at (1,1); BLUE neighbour at (4,1), outside the selection.
+        paint(&mut doc, 1, 1, 255, 0, 0);
+        paint(&mut doc, 4, 1, 0, 0, 255);
+        // Rectangular selection (1,1)-(3,1): one opaque cell + two transparent ones.
+        apply_select_region(
+            &doc,
+            &mut editor,
+            None,
+            Coord { x: 1, y: 1 },
+            Coord { x: 3, y: 1 },
+        )
+        .unwrap();
+        // First move (+2,0): RED (1,1)→(3,1); the transparent (2,1) lands on BLUE at
+        // (4,1) but must not erase it, and must not stay in the mask.
+        apply_move_selection(&mut doc, &mut editor, 2, 0).unwrap();
+        assert_eq!(
+            doc.cels[0].buffer.get(3, 1),
+            Some([255, 0, 0, 255]),
+            "RED moved to (3,1)"
+        );
+        assert_eq!(
+            doc.cels[0].buffer.get(4, 1),
+            Some([0, 0, 255, 255]),
+            "BLUE preserved after first move"
+        );
+        // The moved mask hugs the content (RED only), not the old rectangle.
+        let sel = editor.selection.as_ref().unwrap();
+        assert_eq!(
+            sel.pixels.iter().copied().collect::<Vec<_>>(),
+            vec![(3, 1)],
+            "moved selection contains only the translated content, not the transparent cells over BLUE"
+        );
+        // Second move (+2,0): only RED (3,1)→(5,1) travels. BLUE at (4,1) must stay
+        // put — it was never part of the selection and is not absorbed on the fly.
+        apply_move_selection(&mut doc, &mut editor, 2, 0).unwrap();
+        assert_eq!(
+            doc.cels[0].buffer.get(5, 1),
+            Some([255, 0, 0, 255]),
+            "RED moved to (5,1)"
+        );
+        assert_eq!(
+            doc.cels[0].buffer.get(4, 1),
+            Some([0, 0, 255, 255]),
+            "BLUE still at (4,1): not carried by the second move"
+        );
+        assert_eq!(
+            doc.cels[0].buffer.get(6, 1),
+            None,
+            "BLUE was not dragged to (6,1)"
+        );
+    }
+
+    // An all-transparent selection has no content to carry, so the moved mask is
+    // empty (the selection stays Some, but with zero pixels). The FE nudge and
+    // move-gesture paths mirror this — empty content → empty mask — so the two
+    // sides agree instead of the FE keeping the full rectangle and re-absorbing a
+    // neighbour on the optimistic layer.
+    #[test]
+    fn move_selection_all_transparent_yields_empty_selection() {
+        let mut doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        // Select a rectangle over empty canvas — no painted pixels inside it.
+        apply_select_region(
+            &doc,
+            &mut editor,
+            None,
+            Coord { x: 1, y: 1 },
+            Coord { x: 3, y: 1 },
+        )
+        .unwrap();
+        apply_move_selection(&mut doc, &mut editor, 2, 0).unwrap();
+        let sel = editor
+            .selection
+            .as_ref()
+            .expect("selection remains present after the move");
+        assert!(
+            sel.pixels.is_empty(),
+            "all-transparent move hugs (empty) content: no cells in the moved mask"
         );
     }
 }

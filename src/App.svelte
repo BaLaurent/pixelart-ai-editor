@@ -1009,7 +1009,15 @@
     submitCommand({ type: 'move_selection', dx, dy }).catch(console.error);
     const w = doc.info?.width ?? 0;
     const h = doc.info?.height ?? 0;
-    selection.mask = selection.mask
+    // Mirror the backend (apply_move_selection): the moved selection hugs only
+    // its lifted CONTENT — the transparent cells of a rectangular selection are
+    // dropped, so nudging over another element can't re-absorb it on the next
+    // move. No full-mask fallback: empty content → empty mask, exactly matching
+    // the backend's Some(empty) result. This is the keyboard twin of the
+    // move-gesture commit path, which translates g.ghost the same way.
+    const cel = activeCel();
+    const content = cel ? liftSelection(cel.buf, selection.mask).cells : [];
+    selection.mask = content
       .map((p) => ({ x: p.x + dx, y: p.y + dy }))
       .filter((p) => p.x >= 0 && p.y >= 0 && p.x < w && p.y < h);
   }
@@ -1083,8 +1091,11 @@
       restoreMoveSource();
       moveGesture = null;
     });
-    selection.mask = g.source
-      .map((p) => ({ x: p.x + dx, y: p.y + dy }))
+    // Mirror the backend: the moved selection hugs the lifted CONTENT (the ghost
+    // cells), not the full source rectangle — so a rectangular selection dragged
+    // over another element does not re-absorb it on the next move.
+    selection.mask = g.ghost
+      .map((c) => ({ x: c.x + dx, y: c.y + dy }))
       .filter((p) => p.x >= 0 && p.y >= 0 && p.x < w && p.y < h);
     // Hold the ghost + emptied source until the backend repaint lands.
     moveGesture = { ...g, dragging: false, committing: true };
