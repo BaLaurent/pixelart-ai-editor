@@ -54,7 +54,7 @@ impl Db {
 mod tests {
     use super::*;
     use crate::Db;
-    use drawkov_model::settings::{FeedbackVerbosity, PortMode};
+    use drawkov_model::settings::{FeedbackVerbosity, OnionSkinDefaults, PortMode};
 
     #[test]
     fn settings_raw_get_returns_none_when_absent() {
@@ -86,14 +86,18 @@ mod tests {
     #[test]
     fn settings_typed_round_trip() {
         let db = Db::open_in_memory().unwrap();
-        let mut s = Settings::default();
-        s.autosave_interval_secs = 60;
-        s.feedback_verbosity = FeedbackVerbosity::Full;
-        s.port_mode = PortMode::Fixed(9999);
-        s.history_limit = 50;
-        s.default_onion.enabled = true;
-        s.default_onion.count = 3;
-        s.default_onion.opacity = 0.25;
+        let s = Settings {
+            autosave_interval_secs: 60,
+            feedback_verbosity: FeedbackVerbosity::Full,
+            port_mode: PortMode::Fixed(9999),
+            history_limit: 50,
+            default_onion: OnionSkinDefaults {
+                enabled: true,
+                count: 3,
+                opacity: 0.25,
+            },
+            ..Settings::default()
+        };
 
         db.settings_store(&s).unwrap();
         assert_eq!(db.settings_load().unwrap(), s);
@@ -102,8 +106,7 @@ mod tests {
     #[test]
     fn settings_typed_overwrites_previous() {
         let db = Db::open_in_memory().unwrap();
-        let mut s = Settings::default();
-        s.history_limit = 10;
+        let mut s = Settings { history_limit: 10, ..Settings::default() };
         db.settings_store(&s).unwrap();
 
         s.history_limit = 999;

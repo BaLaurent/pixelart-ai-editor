@@ -104,11 +104,11 @@ pub fn grid_text(document: &Document, revision: Revision, win: GridWindow) -> St
         1u32
     } else {
         // ceil(max(w, h) / GRID_CAP)
-        (win.w.max(win.h) + GRID_CAP - 1) / GRID_CAP
+        win.w.max(win.h).div_ceil(GRID_CAP)
     };
     // Output dimensions after downsampling (ceil ensures all source pixels are covered).
-    let out_w = (win.w + scale - 1) / scale;
-    let out_h = (win.h + scale - 1) / scale;
+    let out_w = win.w.div_ceil(scale);
+    let out_h = win.h.div_ceil(scale);
 
     // Composite the active frame.
     let frame_idx = document.active_frame;
@@ -193,7 +193,7 @@ fn grid_text_rgba(
             Some(px) => *color_to_token.get(px).unwrap_or(&'*'),
         };
         out.push(ch);
-        if (i as u32 + 1) % out_w == 0 {
+        if (i as u32 + 1).is_multiple_of(out_w) {
             out.push('\n');
         }
     }
