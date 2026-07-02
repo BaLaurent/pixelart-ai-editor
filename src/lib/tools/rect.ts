@@ -38,7 +38,8 @@ export class RectTool implements ToolHandler {
     if (!to) return [];
     return [{
       type: 'draw_rect',
-      layer: ctx.layer ?? null,
+      layer_id: ctx.layer_id ?? null,
+      layer_name: null,
       from,
       to,
       color: ctx.color,

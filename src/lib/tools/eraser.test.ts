@@ -14,7 +14,7 @@ const VIEW: ViewState = {
 const BRUSH_1PX: BrushSettings = { size: 1, dithering: false, pattern: null, invert: false };
 
 function ctx(overrides?: Partial<ToolCtx>): ToolCtx {
-  return { view: VIEW, color: '#ffffffff', layer: null, brush: BRUSH_1PX, ...overrides };
+  return { view: VIEW, color: '#ffffffff', layer_id: null, brush: BRUSH_1PX, ...overrides };
 }
 
 function ptr(cx: number, cy: number): PointerEventData {
@@ -35,7 +35,7 @@ describe('EraserTool', () => {
     expect(cmds[0].type).toBe('erase');
     if (cmds[0].type === 'erase') {
       expect(cmds[0].at).toEqual({ x: 2, y: 3 });
-      expect(cmds[0].layer).toBeNull();
+      expect(cmds[0].layer_id).toBeNull();
     }
   });
 
@@ -79,10 +79,10 @@ describe('EraserTool', () => {
   });
 
   it('respects layer from ctx', () => {
-    eraser.onPointerDown(ptr(0, 0), ctx({ layer: 2 }));
-    const cmds = eraser.onPointerUp(ptr(0, 0), ctx({ layer: 2 }));
+    eraser.onPointerDown(ptr(0, 0), ctx({ layer_id: 'L2' }));
+    const cmds = eraser.onPointerUp(ptr(0, 0), ctx({ layer_id: 'L2' }));
     if (cmds[0].type === 'erase') {
-      expect(cmds[0].layer).toBe(2);
+      expect(cmds[0].layer_id).toBe('L2');
     }
   });
 

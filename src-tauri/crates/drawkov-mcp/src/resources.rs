@@ -265,8 +265,19 @@ mod tests {
             &self,
             _: Option<drawkov_model::Actor>,
             _: usize,
+            _: usize,
         ) -> Vec<drawkov_model::HistorySummary> {
             Vec::new()
+        }
+    }
+
+    struct NullSelection;
+    impl drawkov_model::SelectionRead for NullSelection {
+        fn selection(&self) -> Option<drawkov_model::SelectionInfo> {
+            None
+        }
+        fn selection_mask(&self) -> Option<drawkov_model::SelectionMask> {
+            None
         }
     }
 
@@ -324,6 +335,7 @@ mod tests {
                 doc: tiny_doc(),
             }),
             Arc::new(NullHistory),
+            Arc::new(NullSelection),
             Arc::new(NullAudit),
             Arc::new(drawkov_security::ConsentStore::new()),
             Arc::new(drawkov_security::RateLimiter::new()),

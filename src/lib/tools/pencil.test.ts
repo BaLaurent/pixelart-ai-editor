@@ -16,7 +16,7 @@ const BRUSH_1PX: BrushSettings = { size: 1, dithering: false, pattern: null, inv
 const COLOR = '#ff000080';
 
 function ctx(overrides?: Partial<ToolCtx>): ToolCtx {
-  return { view: VIEW, color: COLOR, layer: null, brush: BRUSH_1PX, ...overrides };
+  return { view: VIEW, color: COLOR, layer_id: null, brush: BRUSH_1PX, ...overrides };
 }
 
 /** screen coord → PointerEventData (zoom=4, no pan, rect at origin) */
@@ -41,7 +41,7 @@ describe('PencilTool', () => {
       expect(cmd.pixels).toHaveLength(1);
       expect(cmd.pixels[0].at).toEqual({ x: 0, y: 0 });
       expect(cmd.pixels[0].color).toBe(COLOR);
-      expect(cmd.layer).toBeNull();
+      expect(cmd.layer_id).toBeNull();
     }
   });
 
@@ -109,11 +109,11 @@ describe('PencilTool', () => {
   });
 
   it('respects layer from ctx', () => {
-    const c = ctx({ layer: 3 });
+    const c = ctx({ layer_id: 'L3' });
     pencil.onPointerDown(ptr(0, 0), c);
     const cmds = pencil.onPointerUp(ptr(0, 0), c);
     if (cmds[0].type === 'set_pixels') {
-      expect(cmds[0].layer).toBe(3);
+      expect(cmds[0].layer_id).toBe('L3');
     }
   });
 

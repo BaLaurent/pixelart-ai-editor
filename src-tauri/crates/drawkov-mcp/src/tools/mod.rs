@@ -9,6 +9,7 @@ pub mod brush;
 pub mod coords;
 pub mod draw;
 pub mod export;
+pub mod font;
 pub mod macro_tools;
 pub mod palette;
 pub mod selection;

@@ -16,4 +16,6 @@ export const doc = $state({
   tags: [] as TagInfo[],
   palette: null as PaletteInfo | null,
   revision: 0,
+  /** Last-seen backend selection epoch (from EVT_DOC_UPDATED); drives selection reconciliation. */
+  selectionEpoch: 0,
 });

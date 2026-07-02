@@ -48,7 +48,8 @@ export class EraserTool implements ToolHandler {
     this.#active = false;
     const cmds: Command[] = this.#order.map((at) => ({
       type: 'erase' as const,
-      layer: ctx.layer ?? null,
+      layer_id: ctx.layer_id ?? null,
+      layer_name: null,
       at,
     }));
     this.#seen.clear();

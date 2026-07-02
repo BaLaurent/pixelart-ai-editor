@@ -32,7 +32,7 @@
   import { layout, panelFlex, hasHandle, fillerPanel, persistLayout } from '$lib/store/layout.svelte.js';
 
   // --- IPC -------------------------------------------------------------------
-  import { submitCommand, getServerStatus, getMcpToken, setMcpToken, regenerateMcpToken, settingsGet, settingsSet, panicStop, ackPrivacy, mcpSetEnabled, consentGrant, consentDeny, consentRevoke, consentEscalate, auditQuery, exportImage, importPalette, exportPalette, newDocument, openDocument, saveDocument, saveDocumentAs, importPng, importImageLayer } from '$lib/ipc/commands.js';
+  import { submitCommand, getServerStatus, getMcpToken, setMcpToken, regenerateMcpToken, settingsGet, settingsSet, panicStop, ackPrivacy, mcpSetEnabled, consentGrant, consentDeny, consentRevoke, consentEscalate, auditQuery, exportImage, importPalette, exportPalette, newDocument, openDocument, saveDocument, saveDocumentAs, importPng, importImageLayer, getSelection } from '$lib/ipc/commands.js';
   import { registerEventListeners, refreshDocument, loadAllCels } from '$lib/ipc/events.js';
   import { pickOpenDocumentPath, pickSaveDocumentPath, pickImportPngPath, pickImportImageLayerPath, pickExportImagePath, pickImportPalettePath, pickExportPalettePath } from '$lib/ipc/dialogs.js';
 
@@ -225,6 +225,15 @@
     handle: HandleId | null;
     committing: boolean;
   } | null>(null);
+
+  /**
+   * True while a human gesture owns the selection overlay (select drag, move, or
+   * scale). Backend selection reconciliation defers while this holds so it never
+   * clobbers an in-flight gesture's ghost.
+   */
+  const gestureActive = $derived(
+    moveGesture !== null || scaleSession !== null || selPreview !== null,
+  );
 
   /** Bounding box of the active selection (for the transform panel + handles). */
   const selBounds = $derived(
@@ -452,6 +461,35 @@
     renderOverlayNow();
   });
 
+  // Reconcile the human's selection mirror to the authoritative backend selection
+  // whenever it changed there (MCP tool, undo/redo restore). Gated by a monotonic
+  // `selectionEpoch` carried in doc-updated, so selection-neutral hot-path draws
+  // never pull the (potentially large) mask. Deferred while a gesture is in flight.
+  let lastSelEpoch = 0;
+  $effect(() => {
+    const epoch = doc.selectionEpoch;
+    if (epoch === lastSelEpoch) return;
+    // Re-runs on gesture end too (gestureActive is a dependency): a selection
+    // change that arrived mid-gesture is reconciled once the gesture releases.
+    if (gestureActive) return;
+    lastSelEpoch = epoch;
+    void reconcileSelection();
+  });
+
+  /** Pull the authoritative selection mask and overwrite the optimistic mirror. */
+  async function reconcileSelection(): Promise<void> {
+    const sel = await getSelection();
+    // A gesture may have started during the await — don't clobber its ghost.
+    if (gestureActive) return;
+    if (sel) {
+      selection.active = true;
+      selection.mask = sel.pixels;
+    } else {
+      selection.active = false;
+      selection.mask = [];
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Cel upload helpers
   // ---------------------------------------------------------------------------
@@ -507,12 +545,19 @@
     };
   }
 
+  /** UUID of the active layer, resolved from its z_order; null when no document. */
+  function activeLayerId(): string | null {
+    const info = doc.info;
+    if (!info) return null;
+    return doc.layers.find((l) => l.z_order === info.active_layer)?.id ?? null;
+  }
+
   /** Build the tool context from current store values. */
   function toolCtx(): ToolCtx {
     return {
       view:  toolView(),
       color: view.activeColor,
-      layer: doc.info?.active_layer ?? null,
+      layer_id: activeLayerId(),
       brush: view.brush,
       onPickColor: (at) => {
         // Read from pixel cache at the composited position.
@@ -711,15 +756,15 @@
     const w = doc.info?.width ?? 0;
     const h = doc.info?.height ?? 0;
     if (w === 0 || h === 0) return;
-    const layer = doc.info?.active_layer ?? null;
+    const layerId = activeLayerId();
     let mask: Coord[];
     let cmd: Command;
     if (res.mode === 'rect') {
       mask = rectMask(res.from, res.to, w, h);
-      cmd = { type: 'select_region', layer, from: res.from, to: res.to };
+      cmd = { type: 'select_region', layer_id: layerId, layer_name: null, from: res.from, to: res.to };
     } else if (res.mode === 'lasso') {
       mask = lassoMask(res.path, w, h);
-      cmd = { type: 'select_mask', layer, pixels: mask };
+      cmd = { type: 'select_mask', layer_id: layerId, layer_name: null, pixels: mask };
     } else {
       const hit = wandMask(res.seed, colorAt, w, h, { tolerance: view.brush.tolerance ?? 0, contiguous: view.brush.contiguous ?? true, contact: view.brush.contact ?? false });
       const base = selection.active ? selection.mask : [];
@@ -727,7 +772,7 @@
         res.combine === 'add' ? unionMasks(base, hit)
         : res.combine === 'subtract' ? subtractMasks(base, hit)
         : hit;
-      cmd = { type: 'select_mask', layer, pixels: mask };
+      cmd = { type: 'select_mask', layer_id: layerId, layer_name: null, pixels: mask };
     }
     if (mask.length === 0) {
       deselect();
@@ -774,7 +819,7 @@
     }
     selection.mask = mask;
     selection.active = true;
-    submitCommand({ type: 'select_mask', layer: info.active_layer ?? null, pixels: mask }).catch(console.error);
+    submitCommand({ type: 'select_mask', layer_id: activeLayerId(), layer_name: null, pixels: mask }).catch(console.error);
     return true;
   }
 
@@ -981,9 +1026,9 @@
   function pasteAtCursor(): void {
     const w = doc.info?.width ?? 0;
     const h = doc.info?.height ?? 0;
-    const layer = doc.info?.active_layer ?? null;
+    const layerId = activeLayerId();
     const at = computePasteTopLeft();
-    submitCommand({ type: 'paste', at, layer }).catch(console.error);
+    submitCommand({ type: 'paste', at, layer_id: layerId, layer_name: null }).catch(console.error);
 
     const cw = selection.clipW;
     const ch = selection.clipH;
@@ -998,7 +1043,7 @@
     if (footprint.length === 0) return;
     selection.mask = footprint;
     selection.active = true;
-    submitCommand({ type: 'select_mask', layer, pixels: footprint }).catch(console.error);
+    submitCommand({ type: 'select_mask', layer_id: layerId, layer_name: null, pixels: footprint }).catch(console.error);
     view.activeTool = 'move';
   }
 
@@ -1307,16 +1352,16 @@
   }
 
   // LayersPanel special callbacks (visibility/lock/group aren't Commands from the panel)
-  function onVisibilityToggle(zOrder: number, visible: boolean): void {
-    submitCommand({ type: 'set_layer_visible', layer: zOrder, visible }).catch(console.error);
+  function onVisibilityToggle(layerId: string, visible: boolean): void {
+    submitCommand({ type: 'set_layer_visible', layer_id: layerId, layer_name: null, visible }).catch(console.error);
   }
 
-  function onLockToggle(zOrder: number, locked: boolean): void {
-    submitCommand({ type: 'set_layer_locked', layer: zOrder, locked }).catch(console.error);
+  function onLockToggle(layerId: string, locked: boolean): void {
+    submitCommand({ type: 'set_layer_locked', layer_id: layerId, layer_name: null, locked }).catch(console.error);
   }
 
-  function onAssignGroup(layerZOrder: number, groupId: string | null): void {
-    submitCommand({ type: 'set_layer_group', layer: layerZOrder, group_id: groupId }).catch(console.error);
+  function onAssignGroup(layerId: string, groupId: string | null): void {
+    submitCommand({ type: 'set_layer_group', layer_id: layerId, layer_name: null, group_id: groupId }).catch(console.error);
   }
 
   // Layers panel header actions (relocated into the shared DockPanel header)
@@ -1331,7 +1376,7 @@
   function flattenAll(): void {
     const ordered = sortedAsc(doc.layers);
     for (let i = ordered.length - 1; i > 0; i--) {
-      onCommand(buildMergeLayerCmd(ordered[i].z_order));
+      onCommand(buildMergeLayerCmd(ordered[i].id));
     }
   }
 

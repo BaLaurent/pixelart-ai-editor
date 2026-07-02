@@ -79,30 +79,40 @@ pub fn macro_draw_cross() -> MacroDef {
         commands: vec![
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 8, y: 7 },
                 color: Color::Rgba(255, 0, 0, 255),
             },
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 7, y: 8 },
                 color: Color::Rgba(255, 0, 0, 255),
             },
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 8, y: 8 },
                 color: Color::Rgba(255, 0, 0, 255),
             },
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 9, y: 8 },
                 color: Color::Rgba(255, 0, 0, 255),
             },
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 8, y: 9 },
                 color: Color::Rgba(255, 0, 0, 255),
@@ -119,7 +129,9 @@ pub fn macro_walk_anim_4frame() -> MacroDef {
 
     // Rename the existing layer.
     commands.push(Command::RenameLayer {
-        layer: 0,
+        layer: None,
+        layer_id: None,
+        layer_name: Some("Layer 1".into()),
         name: "walk".into(),
     });
 
@@ -212,7 +224,7 @@ pub fn build_perf_doc_commands(spec: &PerfDocSpec) -> Vec<Value> {
         .collect();
     commands.push(json!({
         "type": "set_pixels",
-        "layer": 0,
+        "layer_name": "Layer 1",
         "pixels": sample_pixels
     }));
 

@@ -31,11 +31,12 @@ pub fn apply_select_region(
     doc: &Document,
     editor: &mut EditorState,
     layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
     from: drawkov_model::Coord,
     to: drawkov_model::Coord,
 ) -> Result<(Patch, Patch, u64), CoreError> {
-    let layer_idx = validate::resolve_layer(layer, doc);
-    validate::validate_layer_exists(layer_idx, doc)?;
+    let layer_idx = validate::resolve_layer_ref(layer, layer_id, layer_name, true, doc)?;
 
     let new_sel = SelectionRegion::from_rect(
         layer_idx,
@@ -54,10 +55,11 @@ pub fn apply_select_mask(
     doc: &Document,
     editor: &mut EditorState,
     layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
     pixels: Vec<drawkov_model::Coord>,
 ) -> Result<(Patch, Patch, u64), CoreError> {
-    let layer_idx = validate::resolve_layer(layer, doc);
-    validate::validate_layer_exists(layer_idx, doc)?;
+    let layer_idx = validate::resolve_layer_ref(layer, layer_id, layer_name, true, doc)?;
 
     let new_sel = SelectionRegion::from_pixels(
         layer_idx,
@@ -495,6 +497,8 @@ pub fn apply_paste(
     editor: &mut EditorState,
     at: Option<drawkov_model::Coord>,
     layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
 ) -> Result<(Patch, Patch, u64), CoreError> {
     let old_sel = editor.selection.clone();
 
@@ -509,7 +513,7 @@ pub fn apply_paste(
         ));
     }
 
-    let layer_idx = validate::resolve_layer(layer, doc);
+    let layer_idx = validate::resolve_layer_ref(layer, layer_id, layer_name, true, doc)?;
     validate::validate_layer_unlocked(layer_idx, doc)?;
     let frame_idx = doc.active_frame;
     let (w, h) = (doc.width, doc.height);
@@ -689,6 +693,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 1, y: 1 },
             Coord { x: 3, y: 3 },
         )
@@ -705,6 +711,8 @@ mod tests {
         let (inv, _, _) = apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 0, y: 0 },
             Coord { x: 2, y: 2 },
@@ -726,6 +734,8 @@ mod tests {
         apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 2, y: 2 },
             Coord { x: 2, y: 2 },
@@ -755,6 +765,8 @@ mod tests {
         apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 3, y: 3 },
             Coord { x: 3, y: 3 },
@@ -793,6 +805,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             vec![
                 Coord { x: 1, y: 1 },
                 Coord { x: 2, y: 1 },
@@ -816,6 +830,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 0, y: 0 },
             Coord { x: 2, y: 2 },
         )
@@ -832,7 +848,15 @@ mod tests {
         let mut editor = EditorState::default();
         paint(&mut doc, 1, 1, 10, 20, 30);
         paint(&mut doc, 2, 2, 40, 50, 60); // inside bbox but NOT in the mask
-        apply_select_mask(&doc, &mut editor, None, vec![Coord { x: 1, y: 1 }]).unwrap();
+        apply_select_mask(
+            &doc,
+            &mut editor,
+            None,
+            None,
+            None,
+            vec![Coord { x: 1, y: 1 }],
+        )
+        .unwrap();
         apply_copy(&doc, &mut editor).unwrap();
         let clip = editor.clipboard.as_ref().unwrap();
         assert_eq!((clip.width, clip.height), (1, 1));
@@ -848,6 +872,8 @@ mod tests {
         apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 0, y: 0 },
             Coord { x: 2, y: 2 },
@@ -883,13 +909,23 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 0, y: 0 },
             Coord { x: 0, y: 0 },
         )
         .unwrap();
         apply_copy(&doc, &mut editor).unwrap();
         // Paste at (5,5).
-        apply_paste(&mut doc, &mut editor, Some(Coord { x: 5, y: 5 }), None).unwrap();
+        apply_paste(
+            &mut doc,
+            &mut editor,
+            Some(Coord { x: 5, y: 5 }),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(doc.cels[0].buffer.get(5, 5), Some([5, 6, 7, 255]));
     }
 
@@ -899,7 +935,7 @@ mod tests {
         let mut doc = make_rgba_doc(8, 8);
         let mut editor = EditorState::default();
         assert!(matches!(
-            apply_paste(&mut doc, &mut editor, None, None),
+            apply_paste(&mut doc, &mut editor, None, None, None, None),
             Err(CoreError::InvalidParams(_))
         ));
     }
@@ -913,6 +949,8 @@ mod tests {
         apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 1, y: 1 },
             Coord { x: 3, y: 3 },
@@ -945,6 +983,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 2, y: 2 },
             Coord { x: 2, y: 2 },
         )
@@ -964,6 +1004,8 @@ mod tests {
         apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 1, y: 1 },
             Coord { x: 3, y: 1 },
@@ -997,6 +1039,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 1, y: 1 },
             Coord { x: 2, y: 1 },
         )
@@ -1025,6 +1069,8 @@ mod tests {
         apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 1, y: 1 },
             Coord { x: 3, y: 1 },
@@ -1066,6 +1112,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 2, y: 2 },
             Coord { x: 2, y: 2 },
         )
@@ -1091,6 +1139,8 @@ mod tests {
         apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 2, y: 2 },
             Coord { x: 2, y: 2 },
@@ -1122,6 +1172,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 0, y: 0 },
             Coord { x: 0, y: 0 },
         )
@@ -1142,6 +1194,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 1, y: 1 },
             Coord { x: 3, y: 3 },
         )
@@ -1157,6 +1211,8 @@ mod tests {
         let (_, _, n) = apply_select_mask(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             vec![
                 Coord { x: 0, y: 0 },
@@ -1177,6 +1233,8 @@ mod tests {
         apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 0, y: 0 },
             Coord { x: 1, y: 1 },
@@ -1201,6 +1259,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 1, y: 1 },
             Coord { x: 2, y: 1 },
         )
@@ -1210,7 +1270,15 @@ mod tests {
         apply_clear_selection(&doc, &mut editor).unwrap();
         assert!(editor.selection.is_none());
         // Paste at (4, 4).
-        apply_paste(&mut doc, &mut editor, Some(Coord { x: 4, y: 4 }), None).unwrap();
+        apply_paste(
+            &mut doc,
+            &mut editor,
+            Some(Coord { x: 4, y: 4 }),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         // Selection must contain exactly the two pasted pixels.
         let sel = editor.selection.as_ref().expect("paste must set selection");
         assert!(sel.contains(4, 4), "pasted pixel (4,4) must be selected");
@@ -1229,6 +1297,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 0, y: 0 },
             Coord { x: 0, y: 0 },
         )
@@ -1239,14 +1309,23 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 3, y: 3 },
             Coord { x: 3, y: 3 },
         )
         .unwrap();
         let prior_sel_bounds = editor.selection.as_ref().unwrap().bounds();
         // Paste at (6, 6).
-        let (inv, _, _) =
-            apply_paste(&mut doc, &mut editor, Some(Coord { x: 6, y: 6 }), None).unwrap();
+        let (inv, _, _) = apply_paste(
+            &mut doc,
+            &mut editor,
+            Some(Coord { x: 6, y: 6 }),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(doc.cels[0].buffer.get(6, 6), Some([77, 88, 99, 255]));
         assert!(editor.selection.as_ref().unwrap().contains(6, 6));
         // Undo: pixels and selection both restored.
@@ -1281,6 +1360,8 @@ mod tests {
         apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 1, y: 1 },
             Coord { x: 2, y: 2 },
@@ -1343,6 +1424,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             vec![Coord { x: 1, y: 1 }, Coord { x: 2, y: 2 }],
         )
         .unwrap();
@@ -1384,6 +1467,8 @@ mod tests {
         apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 1, y: 1 },
             Coord { x: 2, y: 1 },
@@ -1430,6 +1515,8 @@ mod tests {
         apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 1, y: 1 },
             Coord { x: 3, y: 1 },
@@ -1488,6 +1575,8 @@ mod tests {
         apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 1, y: 1 },
             Coord { x: 3, y: 1 },

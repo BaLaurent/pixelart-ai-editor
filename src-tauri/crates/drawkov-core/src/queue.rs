@@ -9,7 +9,9 @@
 
 use std::sync::mpsc;
 
-use drawkov_model::{Actor, Command, CoreError, HistorySummary, Receipt, Revision};
+use drawkov_model::{
+    Actor, Command, CoreError, HistorySummary, Receipt, Revision, SelectionInfo, SelectionMask,
+};
 
 use crate::history::RollbackMode;
 
@@ -44,9 +46,28 @@ pub enum Envelope {
     /// `actor = Some(a)` filters to that actor's entries; `None` returns all.
     QueryHistory {
         actor: Option<Actor>,
+        offset: usize,
         limit: usize,
         /// Receives the most-recent-first summaries.
         reply: mpsc::SyncSender<Vec<HistorySummary>>,
+    },
+
+    /// Read the active selection (out-of-band query).
+    ///
+    /// Served by the applier thread, the sole owner of the editor state.
+    /// Replies with `None` when nothing is selected (or the selection is empty).
+    QuerySelection {
+        /// Receives the active selection snapshot.
+        reply: mpsc::SyncSender<Option<SelectionInfo>>,
+    },
+
+    /// Read the full active-selection pixel mask (out-of-band query).
+    ///
+    /// Heavier than [`QuerySelection`](Self::QuerySelection); served the same way.
+    /// Replies with `None` when nothing is selected.
+    QuerySelectionMask {
+        /// Receives the full selection mask.
+        reply: mpsc::SyncSender<Option<SelectionMask>>,
     },
 }
 
@@ -75,4 +96,8 @@ pub struct UpdateNotification {
     /// The changed cel + rect, or `None` when the whole document was potentially
     /// affected (structural changes, undo/redo) and a full reload is required.
     pub dirty: Option<CelDirty>,
+    /// Monotonic counter bumped whenever a command changed the active selection.
+    /// The UI compares it against its last-seen value to decide when to pull the
+    /// full selection mask, so selection-neutral hot-path draws transfer nothing.
+    pub selection_epoch: u64,
 }

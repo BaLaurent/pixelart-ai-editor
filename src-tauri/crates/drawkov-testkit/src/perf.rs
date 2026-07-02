@@ -67,6 +67,8 @@ pub fn probe_draw_pixel(n_samples: usize) -> KpiSample {
     for i in 0..n_samples {
         let cmd = Command::DrawPixel {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             frame: None,
             at: Coord {
                 x: (i % 32) as u32,
@@ -105,6 +107,8 @@ pub fn probe_set_pixels_1000(n_samples: usize) -> KpiSample {
     for _ in 0..n_samples {
         let cmd = Command::SetPixels {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             frame: None,
             pixels: pixels.clone(),
         };
@@ -128,6 +132,8 @@ pub fn probe_grid_32(n_samples: usize) -> KpiSample {
         actor,
         Command::DrawPixel {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             frame: None,
             at: Coord { x: 0, y: 0 },
             color: Color::Rgba(255, 0, 0, 255),
@@ -168,6 +174,8 @@ pub fn probe_grid_256doc(n_samples: usize) -> KpiSample {
                 actor.clone(),
                 Command::DrawPixel {
                     layer: None,
+                    layer_id: None,
+                    layer_name: None,
                     frame: None,
                     at: Coord { x, y },
                     color: Color::Rgba(0, 0, 255, 255),
@@ -222,6 +230,8 @@ pub fn probe_preview_256(n_samples: usize) -> KpiSample {
             actor_ref.clone(),
             Command::SetPixels {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 pixels: chunk.to_vec(),
             },
@@ -264,6 +274,8 @@ pub fn probe_throughput() -> ThroughputResult {
         let cmd = if ops.is_multiple_of(2) {
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord {
                     x: (ops % 64) as u32,
@@ -274,6 +286,8 @@ pub fn probe_throughput() -> ThroughputResult {
         } else {
             Command::Erase {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord {
                     x: (ops % 64) as u32,

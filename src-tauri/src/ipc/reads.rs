@@ -3,7 +3,9 @@
 use tauri::ipc::Response;
 use tauri::State;
 
-use drawkov_model::{Color, DocInfo, DocRead, FrameInfo, LayerInfo, PaletteInfo};
+use drawkov_model::{
+    Color, DocInfo, DocRead, FrameInfo, LayerInfo, PaletteInfo, SelectionMask, SelectionRead,
+};
 
 use crate::error::IpcError;
 use crate::state::AppState;
@@ -74,4 +76,14 @@ pub fn get_frames(state: State<AppState>) -> Result<Vec<FrameInfo>, IpcError> {
 #[tauri::command]
 pub fn get_palette(state: State<AppState>) -> Result<PaletteInfo, IpcError> {
     Ok(state.app_doc.palette())
+}
+
+/// Read the full active-selection pixel mask, or `None` when nothing is selected.
+///
+/// Backs the FE selection reconciliation: after a backend-driven selection change
+/// (MCP tool, undo/redo) the UI pulls the authoritative mask to refresh its
+/// optimistic mirror. Gated by the `selection_epoch` carried in `doc-updated`.
+#[tauri::command]
+pub fn get_selection(state: State<AppState>) -> Result<Option<SelectionMask>, IpcError> {
+    Ok(state.app_selection.selection_mask())
 }

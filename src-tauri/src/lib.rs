@@ -31,7 +31,7 @@ use crate::ipc::{
     macros::{delete_macro, list_macros, play_macro, record_macro, save_macro},
     reads::{
         get_canvas_info, get_cel_pixels, get_cel_pixels_rect, get_frames, get_layers, get_palette,
-        get_pixels,
+        get_pixels, get_selection,
     },
 };
 use crate::lifecycle::{has_recovery_slot, spawn_autosave};
@@ -105,6 +105,7 @@ pub fn run() {
             get_layers,
             get_frames,
             get_palette,
+            get_selection,
             // ── Document lifecycle ─────────────────────────────────────────
             new_document,
             open_document,

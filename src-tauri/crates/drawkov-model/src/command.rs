@@ -61,6 +61,12 @@ pub enum Command {
     DrawPixel {
         /// Target layer index; `None` = active layer.
         layer: Option<usize>,
+        /// Target layer by UUID (from `get_layers`); resolved atomically in the applier. Precedence over `layer_name`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        /// Target layer by name (error if ambiguous); resolved atomically in the applier.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
         /// Target frame index; `None` = active frame.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frame: Option<usize>,
@@ -72,6 +78,10 @@ pub enum Command {
     SetPixels {
         /// Target layer index; `None` = active layer.
         layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
         /// Target frame index; `None` = active frame.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frame: Option<usize>,
@@ -83,6 +93,10 @@ pub enum Command {
     Erase {
         /// Target layer index; `None` = active layer.
         layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
         /// Target frame index; `None` = active frame.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frame: Option<usize>,
@@ -91,7 +105,13 @@ pub enum Command {
 
     /// Erase all pixels on a layer.
     ClearLayer {
-        layer: usize,
+        /// Legacy z-index tombstone — deserialize/compat only; NEVER authored, rejected at apply. Do not remove.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
         /// Target frame index; `None` = active frame.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frame: Option<usize>,
@@ -101,6 +121,10 @@ pub enum Command {
     DrawLine {
         /// Target layer index; `None` = active layer.
         layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
         /// Target frame index; `None` = active frame.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frame: Option<usize>,
@@ -113,6 +137,10 @@ pub enum Command {
     DrawRect {
         /// Target layer index; `None` = active layer.
         layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
         /// Target frame index; `None` = active frame.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frame: Option<usize>,
@@ -128,6 +156,10 @@ pub enum Command {
     DrawEllipse {
         /// Target layer index; `None` = active layer.
         layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
         /// Target frame index; `None` = active frame.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frame: Option<usize>,
@@ -145,6 +177,10 @@ pub enum Command {
     DrawCurve {
         /// Target layer index; `None` = active layer.
         layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
         /// Target frame index; `None` = active frame.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frame: Option<usize>,
@@ -157,6 +193,10 @@ pub enum Command {
     FillBucket {
         /// Target layer index; `None` = active layer.
         layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
         /// Target frame index; `None` = active frame.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frame: Option<usize>,
@@ -169,6 +209,10 @@ pub enum Command {
     SelectRegion {
         /// Target layer index; `None` = active layer.
         layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
         /// One corner of the selection.
         from: Coord,
         /// The opposite corner.
@@ -187,6 +231,10 @@ pub enum Command {
         at: Option<Coord>,
         /// Target layer index; `None` = active layer.
         layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
     },
 
     /// Delete pixels within the current selection.
@@ -196,6 +244,10 @@ pub enum Command {
     SelectMask {
         /// Target layer index; `None` = active layer.
         layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
         /// Selected canvas pixels.
         pixels: Vec<Coord>,
     },
@@ -223,39 +275,133 @@ pub enum Command {
     },
 
     /// Delete a layer and all its cels.
-    DeleteLayer { layer: usize },
+    DeleteLayer {
+        /// Legacy z-index tombstone — deserialize/compat only; NEVER authored, rejected at apply. Do not remove.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
+    },
 
     /// Rename a layer.
-    RenameLayer { layer: usize, name: String },
+    RenameLayer {
+        /// Legacy z-index tombstone — deserialize/compat only; NEVER authored, rejected at apply. Do not remove.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
+        name: String,
+    },
 
     /// Change a layer's stacking z-order.
-    ReorderLayer { layer: usize, z_order: i32 },
+    ReorderLayer {
+        /// Legacy z-index tombstone (target) — deserialize/compat only; NEVER authored, rejected at apply. Do not remove.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
+        z_order: i32,
+    },
 
     /// Set the active (focused) layer.
-    SetActiveLayer { layer: usize },
+    SetActiveLayer {
+        /// Legacy z-index tombstone — deserialize/compat only; NEVER authored, rejected at apply. Do not remove.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
+    },
 
     /// Adjust a layer's opacity (0.0 – 1.0).
-    SetLayerOpacity { layer: usize, opacity: f32 },
+    SetLayerOpacity {
+        /// Legacy z-index tombstone — deserialize/compat only; NEVER authored, rejected at apply. Do not remove.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
+        opacity: f32,
+    },
 
     /// Change a layer's blend mode.
-    SetBlendMode { layer: usize, blend_mode: BlendMode },
+    SetBlendMode {
+        /// Legacy z-index tombstone — deserialize/compat only; NEVER authored, rejected at apply. Do not remove.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
+        blend_mode: BlendMode,
+    },
 
     /// Merge `layer` down into the layer directly below it, flattening the two.
-    MergeLayer { layer: usize },
+    MergeLayer {
+        /// Legacy z-index tombstone — deserialize/compat only; NEVER authored, rejected at apply. Do not remove.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
+    },
 
     /// Show or hide a layer.
-    SetLayerVisible { layer: usize, visible: bool },
+    SetLayerVisible {
+        /// Legacy z-index tombstone — deserialize/compat only; NEVER authored, rejected at apply. Do not remove.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
+        visible: bool,
+    },
 
     /// Lock or unlock a layer (locked layers reject pixel writes).
-    SetLayerLocked { layer: usize, locked: bool },
+    SetLayerLocked {
+        /// Legacy z-index tombstone — deserialize/compat only; NEVER authored, rejected at apply. Do not remove.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
+        locked: bool,
+    },
 
     /// Duplicate a layer (deep copy of all its cels) directly above the source.
-    DuplicateLayer { layer: usize },
+    DuplicateLayer {
+        /// Legacy z-index tombstone — deserialize/compat only (persisted macros/exports); NEVER authored by FE/MCP, rejected at apply. Do not remove.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
+    },
 
     /// Assign a layer to a group (folder); `None` removes it from any group.
     /// `group_id` is the UUID (as a string) of the group-parent layer.
     SetLayerGroup {
-        layer: usize,
+        /// Legacy z-index tombstone — deserialize/compat only (persisted macros/exports); NEVER authored by FE/MCP, rejected at apply. Do not remove.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        /// Target layer by UUID (from `get_layers`); resolved atomically in the applier. Precedence over `layer_name`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        /// Target layer by name (error if ambiguous); resolved atomically in the applier.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_name: Option<String>,
         group_id: Option<String>,
     },
 
@@ -478,6 +624,8 @@ mod tests {
     fn draw_pixel() -> Command {
         Command::DrawPixel {
             layer: Some(0),
+            layer_id: None,
+            layer_name: None,
             frame: None,
             at: Coord { x: 10, y: 20 },
             color: Color::Rgba(255, 0, 0, 255),
@@ -507,6 +655,8 @@ mod tests {
     fn set_pixels_round_trip() {
         let cmd = Command::SetPixels {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             frame: None,
             pixels: vec![
                 PixelEntry {
@@ -557,6 +707,8 @@ mod tests {
             Command::Copy,
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 0, y: 0 },
                 color: Color::Rgba(0, 0, 0, 255),
@@ -579,7 +731,9 @@ mod tests {
     #[test]
     fn rename_layer_round_trip() {
         let cmd = Command::RenameLayer {
-            layer: 2,
+            layer: Some(2),
+            layer_id: None,
+            layer_name: None,
             name: "sky".into(),
         };
         let json = serde_json::to_string(&cmd).unwrap();
@@ -628,6 +782,8 @@ mod tests {
     fn cost_set_pixels_is_entry_count() {
         let cmd = Command::SetPixels {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             frame: None,
             pixels: vec![
                 PixelEntry {
@@ -644,6 +800,8 @@ mod tests {
     fn cost_draw_rect_fill() {
         let cmd = Command::DrawRect {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             frame: None,
             from: Coord { x: 0, y: 0 },
             to: Coord { x: 9, y: 4 },
@@ -657,6 +815,8 @@ mod tests {
     fn cost_draw_line() {
         let cmd = Command::DrawLine {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             frame: None,
             from: Coord { x: 0, y: 0 },
             to: Coord { x: 9, y: 4 },
@@ -670,7 +830,9 @@ mod tests {
     fn cost_clear_and_fill_bucket_are_zero() {
         assert_eq!(
             Command::ClearLayer {
-                layer: 0,
+                layer: Some(0),
+                layer_id: None,
+                layer_name: None,
                 frame: None
             }
             .cost_px_ops(),
@@ -679,6 +841,8 @@ mod tests {
         assert_eq!(
             Command::FillBucket {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 5, y: 5 },
                 color: Color::Rgba(0, 0, 0, 255)
@@ -713,6 +877,8 @@ mod tests {
         // select_region: { layer?, from, to } (was x/y/width/height)
         let v = json(&Command::SelectRegion {
             layer: Some(1),
+            layer_id: None,
+            layer_name: None,
             from: Coord { x: 1, y: 2 },
             to: Coord { x: 3, y: 4 },
         });
@@ -732,6 +898,8 @@ mod tests {
         let v = json(&Command::Paste {
             at: None,
             layer: Some(0),
+            layer_id: None,
+            layer_name: None,
         });
         assert_eq!(v["type"], "paste");
         assert!(v["at"].is_null());
@@ -749,7 +917,9 @@ mod tests {
 
         // reorder_layer: { layer, z_order } (was new_z)
         let v = json(&Command::ReorderLayer {
-            layer: 1,
+            layer: Some(1),
+            layer_id: None,
+            layer_name: None,
             z_order: 3,
         });
         assert_eq!(v["z_order"], 3);
@@ -757,14 +927,20 @@ mod tests {
 
         // set_blend_mode: { layer, blend_mode } (was mode)
         let v = json(&Command::SetBlendMode {
-            layer: 0,
+            layer: Some(0),
+            layer_id: None,
+            layer_name: None,
             blend_mode: BlendMode::Multiply,
         });
         assert_eq!(v["blend_mode"], "multiply");
         assert!(v.get("mode").is_none());
 
         // merge_layer: { layer } (into_layer dropped)
-        let v = json(&Command::MergeLayer { layer: 2 });
+        let v = json(&Command::MergeLayer {
+            layer: Some(2),
+            layer_id: None,
+            layer_name: None,
+        });
         assert_eq!(v["layer"], 2);
         assert!(v.get("into_layer").is_none());
 
@@ -819,22 +995,32 @@ mod tests {
 
         // new layer/anim variants present with canonical keys
         let v = json(&Command::SetLayerVisible {
-            layer: 0,
+            layer: Some(0),
+            layer_id: None,
+            layer_name: None,
             visible: false,
         });
         assert_eq!(v["type"], "set_layer_visible");
         assert_eq!(v["visible"], false);
         let v = json(&Command::SetLayerLocked {
-            layer: 0,
+            layer: Some(0),
+            layer_id: None,
+            layer_name: None,
             locked: true,
         });
         assert_eq!(v["type"], "set_layer_locked");
         assert_eq!(v["locked"], true);
-        let v = json(&Command::DuplicateLayer { layer: 1 });
+        let v = json(&Command::DuplicateLayer {
+            layer: Some(1),
+            layer_id: None,
+            layer_name: None,
+        });
         assert_eq!(v["type"], "duplicate_layer");
         assert_eq!(v["layer"], 1);
         let v = json(&Command::SetLayerGroup {
-            layer: 1,
+            layer: Some(1),
+            layer_id: None,
+            layer_name: None,
             group_id: None,
         });
         assert_eq!(v["type"], "set_layer_group");
@@ -875,6 +1061,37 @@ mod tests {
             Command::ScaleSelection {
                 width: 4,
                 height: 5,
+                ..
+            }
+        ));
+    }
+
+    // A pre-migration persisted macro carries a bare `layer` index and no
+    // layer_id/layer_name. The tombstone field must still deserialize (so the
+    // applier can reject it loudly) instead of serde dropping an unknown field
+    // and silently retargeting the active layer.
+    #[test]
+    fn legacy_layer_index_deserializes_into_tombstone() {
+        let c: Command = serde_json::from_str(r#"{"type":"delete_layer","layer":1}"#).unwrap();
+        assert!(matches!(
+            c,
+            Command::DeleteLayer {
+                layer: Some(1),
+                layer_id: None,
+                layer_name: None,
+            }
+        ));
+        // Draw variant legacy form too.
+        let c: Command = serde_json::from_str(
+            r##"{"type":"draw_pixel","layer":2,"at":{"x":0,"y":0},"color":"#ff0000ff"}"##,
+        )
+        .unwrap();
+        assert!(matches!(
+            c,
+            Command::DrawPixel {
+                layer: Some(2),
+                layer_id: None,
+                layer_name: None,
                 ..
             }
         ));

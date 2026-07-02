@@ -71,25 +71,25 @@ export function buildNewLayerCmd(opts?: { name?: string; above?: number | null }
   return cmd;
 }
 
-export function buildDeleteLayerCmd(zOrder: number): CmdDeleteLayer {
-  return { type: 'delete_layer', layer: zOrder };
+export function buildDeleteLayerCmd(layerId: string): CmdDeleteLayer {
+  return { type: 'delete_layer', layer_id: layerId };
 }
 
-export function buildRenameLayerCmd(zOrder: number, name: string): CmdRenameLayer {
-  return { type: 'rename_layer', layer: zOrder, name };
+export function buildRenameLayerCmd(layerId: string, name: string): CmdRenameLayer {
+  return { type: 'rename_layer', layer_id: layerId, name };
 }
 
 /**
  * Builds a reorder command.
- * @param zOrder  Current z_order of the layer being moved.
+ * @param layerId  UUID of the layer being moved.
  * @param newZOrder  Target z_order position.
  */
-export function buildReorderLayerCmd(zOrder: number, newZOrder: number): CmdReorderLayer {
-  return { type: 'reorder_layer', layer: zOrder, z_order: newZOrder };
+export function buildReorderLayerCmd(layerId: string, newZOrder: number): CmdReorderLayer {
+  return { type: 'reorder_layer', layer_id: layerId, z_order: newZOrder };
 }
 
-export function buildSetActiveLayerCmd(zOrder: number): CmdSetActiveLayer {
-  return { type: 'set_active_layer', layer: zOrder };
+export function buildSetActiveLayerCmd(layerId: string): CmdSetActiveLayer {
+  return { type: 'set_active_layer', layer_id: layerId };
 }
 
 // ---------------------------------------------------------------------------
@@ -110,16 +110,16 @@ export function opacityToPct(opacity: number): number {
   return Math.round(Math.max(0, Math.min(1, opacity)) * 100);
 }
 
-export function buildSetOpacityCmd(zOrder: number, pct: number): CmdSetLayerOpacity {
-  return { type: 'set_layer_opacity', layer: zOrder, opacity: pctToOpacity(pct) };
+export function buildSetOpacityCmd(layerId: string, pct: number): CmdSetLayerOpacity {
+  return { type: 'set_layer_opacity', layer_id: layerId, opacity: pctToOpacity(pct) };
 }
 
-export function buildSetBlendModeCmd(zOrder: number, mode: BlendMode): CmdSetBlendMode {
-  return { type: 'set_blend_mode', layer: zOrder, blend_mode: mode };
+export function buildSetBlendModeCmd(layerId: string, mode: BlendMode): CmdSetBlendMode {
+  return { type: 'set_blend_mode', layer_id: layerId, blend_mode: mode };
 }
 
-export function buildMergeLayerCmd(zOrder: number): CmdMergeLayer {
-  return { type: 'merge_layer', layer: zOrder };
+export function buildMergeLayerCmd(layerId: string): CmdMergeLayer {
+  return { type: 'merge_layer', layer_id: layerId };
 }
 
 // ---------------------------------------------------------------------------

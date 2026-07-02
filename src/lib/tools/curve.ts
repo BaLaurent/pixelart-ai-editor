@@ -82,6 +82,6 @@ export class CurveTool implements ToolHandler {
     this.#points = [];
     this.#preview = null;
     if (points.length < MIN_POINTS) return [];
-    return [{ type: 'draw_curve', layer: ctx.layer ?? null, points, color: ctx.color }];
+    return [{ type: 'draw_curve', layer_id: ctx.layer_id ?? null, layer_name: null, points, color: ctx.color }];
   }
 }

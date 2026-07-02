@@ -28,7 +28,7 @@ use std::sync::{mpsc, Arc};
 use drawkov_model::{
     Actor, Color, ColorMode, Command, CommandSink, CoreError, DocInfo, DocRead, Document,
     FrameInfo, HistoryRead, HistorySummary, LayerInfo, Palette, PaletteInfo, Receipt, Revision,
-    TagInfo,
+    SelectionInfo, SelectionMask, SelectionRead, TagInfo,
 };
 use parking_lot::RwLock;
 
@@ -98,6 +98,43 @@ impl DocRead for DocSnapshot {
         h: u32,
     ) -> Result<Vec<Color>, CoreError> {
         get_pixels_from_doc(&self.doc, frame, x, y, w, h)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn get_layer_pixels_at(
+        &self,
+        layer_id: Option<&str>,
+        layer_name: Option<&str>,
+        frame: Option<usize>,
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+    ) -> Result<Vec<Color>, CoreError> {
+        let layer_idx =
+            crate::validate::resolve_layer_ref(None, layer_id, layer_name, false, &self.doc)?;
+        let frame_idx = frame.unwrap_or(self.doc.active_frame);
+        if frame_idx >= self.doc.frames.len() {
+            return Err(CoreError::NotFound(format!("frame {frame_idx}")));
+        }
+        if w == 0 || h == 0 {
+            return Ok(Vec::new());
+        }
+        if x.saturating_add(w) > self.doc.width || y.saturating_add(h) > self.doc.height {
+            return Err(CoreError::InvalidParams(format!(
+                "region ({x},{y},{w},{h}) exceeds canvas {}×{}",
+                self.doc.width, self.doc.height
+            )));
+        }
+        let mode = self.doc.color_mode;
+        let rgba = crate::ops::pixels::get_cel_pixels_rect_from_doc(
+            &self.doc, layer_idx, frame_idx, x, y, w, h,
+        );
+        let colors = rgba
+            .chunks_exact(4)
+            .map(|c| crate::ops::pixels::raw_to_color([c[0], c[1], c[2], c[3]], mode))
+            .collect();
+        Ok(colors)
     }
 
     fn get_pixels(&self, x: u32, y: u32, w: u32, h: u32) -> Result<Vec<Color>, CoreError> {
@@ -211,12 +248,13 @@ impl CoreSink {
 }
 
 impl HistoryRead for CoreSink {
-    fn history(&self, actor: Option<Actor>, limit: usize) -> Vec<HistorySummary> {
+    fn history(&self, actor: Option<Actor>, offset: usize, limit: usize) -> Vec<HistorySummary> {
         let (reply_tx, reply_rx) = mpsc::sync_channel(0);
         if self
             .sender
             .send(Envelope::QueryHistory {
                 actor,
+                offset,
                 limit,
                 reply: reply_tx,
             })
@@ -225,6 +263,32 @@ impl HistoryRead for CoreSink {
             return Vec::new(); // engine shut down
         }
         reply_rx.recv().unwrap_or_default()
+    }
+}
+
+impl SelectionRead for CoreSink {
+    fn selection(&self) -> Option<SelectionInfo> {
+        let (reply_tx, reply_rx) = mpsc::sync_channel(0);
+        if self
+            .sender
+            .send(Envelope::QuerySelection { reply: reply_tx })
+            .is_err()
+        {
+            return None; // engine shut down
+        }
+        reply_rx.recv().unwrap_or(None)
+    }
+
+    fn selection_mask(&self) -> Option<SelectionMask> {
+        let (reply_tx, reply_rx) = mpsc::sync_channel(0);
+        if self
+            .sender
+            .send(Envelope::QuerySelectionMask { reply: reply_tx })
+            .is_err()
+        {
+            return None; // engine shut down
+        }
+        reply_rx.recv().unwrap_or(None)
     }
 }
 
@@ -324,6 +388,8 @@ mod tests {
             Actor::Human,
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 5, y: 7 },
                 color: Color::Rgba(255, 0, 0, 255),
@@ -349,6 +415,8 @@ mod tests {
                     Actor::Human,
                     Command::DrawPixel {
                         layer: None,
+                        layer_id: None,
+                        layer_name: None,
                         frame: None,
                         at: Coord { x: i % 8, y: 0 },
                         color: Color::Rgba(i as u8, 0, 0, 255),
@@ -375,6 +443,8 @@ mod tests {
             Actor::Human,
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 0, y: 0 },
                 color: Color::Rgba(1, 2, 3, 255),
@@ -388,6 +458,8 @@ mod tests {
             Actor::Human,
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 1, y: 0 },
                 color: Color::Rgba(4, 5, 6, 255),
@@ -413,6 +485,8 @@ mod tests {
             Actor::Human,
             Command::SetPixels {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 pixels: vec![
                     PixelEntry {
@@ -493,6 +567,8 @@ mod tests {
                             Actor::Ai(format!("thread-{t}")),
                             Command::DrawPixel {
                                 layer: None,
+                                layer_id: None,
+                                layer_name: None,
                                 frame: None,
                                 at: Coord { x, y: 0 },
                                 color: Color::Rgba(t as u8, i as u8, 0, 255),
@@ -547,6 +623,8 @@ mod tests {
             Actor::Human,
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 3, y: 3 },
                 color: Color::Rgba(10, 20, 30, 255),
@@ -602,6 +680,8 @@ mod tests {
             Actor::Ai("bot".into()),
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 0, y: 0 },
                 color: Color::Rgba(50, 60, 70, 255),
@@ -613,6 +693,8 @@ mod tests {
             Actor::Ai("bot".into()),
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 1, y: 0 },
                 color: Color::Rgba(80, 90, 100, 255),
@@ -626,6 +708,8 @@ mod tests {
             Actor::Human,
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 7, y: 7 },
                 color: Color::Rgba(1, 2, 3, 255),
@@ -720,6 +804,8 @@ mod tests {
             Actor::Human,
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: Some(0),
                 at: Coord { x: 0, y: 0 },
                 color: c0,
@@ -731,6 +817,8 @@ mod tests {
             Actor::Human,
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: Some(1),
                 at: Coord { x: 0, y: 0 },
                 color: c1,
@@ -765,6 +853,8 @@ mod tests {
             ai.clone(),
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 2, y: 2 },
                 color: Color::Rgba(0, 0, 255, 255),
@@ -776,6 +866,8 @@ mod tests {
             Actor::Human,
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 5, y: 5 },
                 color: Color::Rgba(255, 0, 0, 255),
@@ -806,6 +898,8 @@ mod tests {
             Actor::Human,
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 5, y: 5 },
                 color: Color::Rgba(255, 0, 0, 255),
@@ -817,6 +911,8 @@ mod tests {
             Actor::Ai("bot".into()),
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 2, y: 2 },
                 color: Color::Rgba(0, 0, 255, 255),
@@ -848,6 +944,8 @@ mod tests {
                 ai.clone(),
                 Command::DrawPixel {
                     layer: None,
+                    layer_id: None,
+                    layer_name: None,
                     frame: None,
                     at: Coord { x: 2, y: 2 },
                     color: Color::Rgba(0, 0, 255, 255),
@@ -859,6 +957,8 @@ mod tests {
             ai.clone(),
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 7, y: 7 },
                 color: Color::Rgba(0, 255, 0, 255),
@@ -897,6 +997,8 @@ mod tests {
             ai.clone(),
             Command::DrawLine {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 from: Coord { x: 0, y: 0 },
                 to: Coord { x: 3, y: 0 },
@@ -910,6 +1012,8 @@ mod tests {
                 ai.clone(),
                 Command::DrawPixel {
                     layer: None,
+                    layer_id: None,
+                    layer_name: None,
                     frame: None,
                     at: Coord { x: 5, y: 5 },
                     color: Color::Rgba(2, 2, 2, 255),
@@ -922,6 +1026,8 @@ mod tests {
             Actor::Human,
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 8, y: 8 },
                 color: Color::Rgba(3, 3, 3, 255),
@@ -929,12 +1035,131 @@ mod tests {
             None,
         )
         .unwrap();
-        let hist = sink.history(Some(ai), 10);
+        let hist = sink.history(Some(ai), 0, 10);
         assert_eq!(hist.len(), 2, "only the AI's two strokes");
         assert_eq!(hist[0].label, "draw_pixel");
         assert_eq!(hist[0].id, last.history_id.to_string());
         assert_eq!(hist[0].actor, "ai:bot");
         assert_eq!(hist[1].label, "draw_line");
+    }
+
+    // The DocSnapshot override of get_layer_pixels_at must read a SINGLE layer's
+    // cel (not the composite) and reject out-of-bounds rects — proving the trait
+    // default (which silently returns the composite) is genuinely overridden.
+    #[test]
+    fn docsnapshot_layer_scoped_read_isolates_layer_and_bounds_checks() {
+        let (engine, sink, _rx) = start_engine_blank(16, 16, ColorMode::Rgba, None, settings());
+        // Second layer on top of the default one.
+        sink.submit(
+            Actor::Human,
+            Command::NewLayer {
+                name: Some("Top".into()),
+                above: None,
+            },
+            None,
+        )
+        .unwrap();
+        let layers = engine.snapshot().layers();
+        assert_eq!(layers.len(), 2);
+        let bottom_id = layers[0].id.to_string();
+        let top_id = layers[1].id.to_string();
+
+        // Red on the bottom layer, blue at the SAME coord on the top layer.
+        let red = Color::Rgba(255, 0, 0, 255);
+        let blue = Color::Rgba(0, 0, 255, 255);
+        sink.submit(
+            Actor::Human,
+            Command::DrawPixel {
+                layer: None,
+                layer_id: Some(bottom_id.clone()),
+                layer_name: None,
+                frame: None,
+                at: Coord { x: 4, y: 4 },
+                color: red,
+            },
+            None,
+        )
+        .unwrap();
+        sink.submit(
+            Actor::Human,
+            Command::DrawPixel {
+                layer: None,
+                layer_id: Some(top_id.clone()),
+                layer_name: None,
+                frame: None,
+                at: Coord { x: 4, y: 4 },
+                color: blue,
+            },
+            None,
+        )
+        .unwrap();
+
+        let snap = engine.snapshot();
+        // Composite sees the top (blue).
+        let comp = snap.get_pixels_at(None, 4, 4, 1, 1).unwrap();
+        assert_eq!(comp[0], blue, "composite shows the top layer");
+        // Layer-scoped read of the bottom layer sees red, not the composite blue.
+        let bottom = snap
+            .get_layer_pixels_at(Some(&bottom_id), None, None, 4, 4, 1, 1)
+            .unwrap();
+        assert_eq!(bottom[0], red, "bottom layer read isolates its own pixel");
+        // Top layer read sees blue.
+        let top = snap
+            .get_layer_pixels_at(Some(&top_id), None, None, 4, 4, 1, 1)
+            .unwrap();
+        assert_eq!(top[0], blue);
+        // Out-of-bounds rect is rejected (never allocates unbounded).
+        assert!(matches!(
+            snap.get_layer_pixels_at(Some(&bottom_id), None, None, 0, 0, 100, 100),
+            Err(CoreError::InvalidParams(_))
+        ));
+        // Unknown layer id → NotFound.
+        assert!(matches!(
+            snap.get_layer_pixels_at(
+                Some("00000000-0000-0000-0000-000000000000"),
+                None,
+                None,
+                0,
+                0,
+                1,
+                1
+            ),
+            Err(CoreError::NotFound(_))
+        ));
+    }
+
+    // A legacy Command carrying only a bare `layer` index (as a pre-migration
+    // persisted macro would deserialize) is REJECTED at apply, not silently
+    // retargeted to the active layer.
+    #[test]
+    fn legacy_layer_index_command_rejected_at_apply() {
+        let (engine, sink, _rx) = start_engine_blank(16, 16, ColorMode::Rgba, None, settings());
+        sink.submit(
+            Actor::Human,
+            Command::NewLayer {
+                name: Some("Top".into()),
+                above: None,
+            },
+            None,
+        )
+        .unwrap();
+        let before = engine.snapshot().layers().len();
+        // Bare index target → rejected, no layer removed.
+        let err = sink.submit(
+            Actor::Human,
+            Command::DeleteLayer {
+                layer: Some(1),
+                layer_id: None,
+                layer_name: None,
+            },
+            None,
+        );
+        assert!(matches!(err, Err(CoreError::InvalidParams(_))));
+        assert_eq!(
+            engine.snapshot().layers().len(),
+            before,
+            "no layer deleted by a rejected legacy-index command"
+        );
     }
 
     // TC-ENG-UNDO-05: surgical undo of a stroke is REJECTED (not a silent
@@ -950,6 +1175,8 @@ mod tests {
                 ai.clone(),
                 Command::DrawPixel {
                     layer: None,
+                    layer_id: None,
+                    layer_name: None,
                     frame: Some(0),
                     at: Coord { x: 3, y: 3 },
                     color: Color::Rgba(0, 0, 255, 255),
@@ -980,6 +1207,176 @@ mod tests {
             snap.get_pixels_at(Some(0), 3, 3, 1, 1).unwrap(),
             vec![Color::Rgba(0, 0, 255, 255)],
             "stroke must remain after a rejected surgical undo"
+        );
+    }
+
+    // TC-SEL-READ-01: CoreSink::selection() reflects the active selection and
+    // clears with the selection. Exercises the full QuerySelection read path
+    // (queue -> applier editor state -> reply) against a real engine.
+    #[test]
+    fn selection_read_round_trip() {
+        let (_engine, sink, _rx) = start_engine_blank(16, 16, ColorMode::Rgba, None, settings());
+
+        // Nothing selected initially.
+        assert!(sink.selection().is_none(), "fresh engine has no selection");
+
+        // Select a 3x3 rect on layer 0: (1,1)..=(3,3) -> 9 pixels.
+        sink.submit(
+            Actor::Human,
+            Command::SelectRegion {
+                layer: None,
+                layer_id: None,
+                layer_name: None,
+                from: Coord { x: 1, y: 1 },
+                to: Coord { x: 3, y: 3 },
+            },
+            None,
+        )
+        .unwrap();
+        let sel = sink
+            .selection()
+            .expect("selection active after select_region");
+        assert_eq!(sel.layer, 0);
+        assert_eq!(sel.pixel_count, 9);
+        assert_eq!(sel.bounds, [1, 1, 3, 3]);
+
+        // Clearing the selection reports none again.
+        sink.submit(Actor::Human, Command::ClearSelection, None)
+            .unwrap();
+        assert!(
+            sink.selection().is_none(),
+            "selection must read as none after clear_selection"
+        );
+    }
+
+    // TC-SEL-READ-02: new_document clears a stale selection (no masking carries
+    // into the fresh document). Guards the "stale selection masks draws" fix.
+    #[test]
+    fn selection_read_cleared_by_new_document() {
+        let (_engine, sink, _rx) = start_engine_blank(8, 8, ColorMode::Rgba, None, settings());
+        sink.submit(
+            Actor::Human,
+            Command::SelectRegion {
+                layer: None,
+                layer_id: None,
+                layer_name: None,
+                from: Coord { x: 0, y: 0 },
+                to: Coord { x: 2, y: 2 },
+            },
+            None,
+        )
+        .unwrap();
+        assert!(sink.selection().is_some(), "precondition: selection set");
+
+        sink.submit(
+            Actor::Human,
+            Command::NewDocument {
+                width: 12,
+                height: 12,
+                mode: ColorMode::Rgba,
+                palette: None,
+            },
+            None,
+        )
+        .unwrap();
+        assert!(
+            sink.selection().is_none(),
+            "new_document must clear the selection so it cannot mask later draws"
+        );
+    }
+
+    // TC-SEL-READ-03: selection_epoch in UpdateNotification advances only when a
+    // command changed the selection — never for selection-neutral draws. This is
+    // the gate the FE uses to avoid pulling the mask on the hot path.
+    #[test]
+    fn selection_epoch_advances_only_on_selection_change() {
+        let (_engine, sink, rx) = start_engine_blank(16, 16, ColorMode::Rgba, None, settings());
+
+        let draw = |x: u32, y: u32| Command::DrawPixel {
+            layer: None,
+            layer_id: None,
+            layer_name: None,
+            frame: None,
+            at: Coord { x, y },
+            color: Color::Rgba(1, 2, 3, 255),
+        };
+
+        sink.submit(Actor::Human, draw(1, 1), None).unwrap();
+        assert_eq!(
+            rx.recv().unwrap().selection_epoch,
+            0,
+            "draw_pixel must not bump the selection epoch"
+        );
+
+        sink.submit(
+            Actor::Human,
+            Command::SelectRegion {
+                layer: None,
+                layer_id: None,
+                layer_name: None,
+                from: Coord { x: 0, y: 0 },
+                to: Coord { x: 2, y: 2 },
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            rx.recv().unwrap().selection_epoch,
+            1,
+            "select_region must bump the selection epoch"
+        );
+
+        sink.submit(Actor::Human, draw(0, 0), None).unwrap();
+        assert_eq!(
+            rx.recv().unwrap().selection_epoch,
+            1,
+            "a draw inside the selection must not bump the epoch"
+        );
+
+        sink.submit(Actor::Human, Command::ClearSelection, None)
+            .unwrap();
+        assert_eq!(
+            rx.recv().unwrap().selection_epoch,
+            2,
+            "clear_selection must bump the selection epoch"
+        );
+    }
+
+    // TC-SEL-READ-04: selection_mask (CoreSink) round-trips the full pixel set.
+    #[test]
+    fn selection_mask_round_trip() {
+        let (_engine, sink, _rx) = start_engine_blank(16, 16, ColorMode::Rgba, None, settings());
+        assert!(sink.selection_mask().is_none(), "no mask initially");
+
+        // 2x3 rect: x in 1..=2, y in 1..=3 -> 6 pixels.
+        sink.submit(
+            Actor::Human,
+            Command::SelectRegion {
+                layer: None,
+                layer_id: None,
+                layer_name: None,
+                from: Coord { x: 1, y: 1 },
+                to: Coord { x: 2, y: 3 },
+            },
+            None,
+        )
+        .unwrap();
+        let mask = sink.selection_mask().expect("mask after select_region");
+        assert_eq!(mask.layer, 0);
+        assert_eq!(mask.pixels.len(), 6);
+        let set: std::collections::HashSet<(u32, u32)> =
+            mask.pixels.iter().map(|c| (c.x, c.y)).collect();
+        for y in 1..=3 {
+            for x in 1..=2 {
+                assert!(set.contains(&(x, y)), "mask must contain ({x},{y})");
+            }
+        }
+
+        sink.submit(Actor::Human, Command::ClearSelection, None)
+            .unwrap();
+        assert!(
+            sink.selection_mask().is_none(),
+            "mask must read None after clear_selection"
         );
     }
 }

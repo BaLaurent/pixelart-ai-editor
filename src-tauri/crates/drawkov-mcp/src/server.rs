@@ -6,7 +6,7 @@ use std::sync::Arc;
 use parking_lot::{Mutex, RwLock};
 
 use drawkov_model::{
-    AuditEntry, AuditKind, AuditSink, CommandSink, DocRead, HistoryRead, MacroDef,
+    AuditEntry, AuditKind, AuditSink, CommandSink, DocRead, HistoryRead, MacroDef, SelectionRead,
 };
 use drawkov_security::{ConsentStore, RateLimiter, Token};
 use rmcp::{
@@ -35,6 +35,9 @@ pub struct DrawkovMcp {
     pub(crate) doc: Arc<dyn DocRead>,
     /// Read interface over the undo history (powers `get_history`).
     pub(crate) history: Arc<dyn HistoryRead>,
+    /// Read interface over the active selection (powers `get_selection` and
+    /// selection-aware mutator feedback).
+    pub(crate) selection: Arc<dyn SelectionRead>,
     /// Audit record sink.
     pub(crate) audit: Arc<dyn AuditSink>,
     /// Per-client consent registry.
@@ -59,10 +62,12 @@ impl DrawkovMcp {
     /// Create a new MCP server with injected dependencies.
     ///
     /// No filesystem path is accepted — the seam invariant is enforced here.
+    #[allow(clippy::too_many_arguments)] // dependency-injection seam: all are required trait objects
     pub fn new(
         sink: Arc<dyn CommandSink>,
         doc: Arc<dyn DocRead>,
         history: Arc<dyn HistoryRead>,
+        selection: Arc<dyn SelectionRead>,
         audit: Arc<dyn AuditSink>,
         consent: Arc<ConsentStore>,
         rate: Arc<RateLimiter>,
@@ -84,6 +89,7 @@ impl DrawkovMcp {
             sink,
             doc,
             history,
+            selection,
             audit,
             consent,
             rate,
@@ -270,16 +276,18 @@ mod tests {
     /// Verify that `DrawkovMcp::new` accepts no FS / path arguments.
     /// Compiles → seam invariant holds.
     fn _seam_check() {
+        #[allow(clippy::too_many_arguments)]
         fn accepts_no_path(
             sink: Arc<dyn CommandSink>,
             doc: Arc<dyn DocRead>,
             history: Arc<dyn HistoryRead>,
+            selection: Arc<dyn SelectionRead>,
             audit: Arc<dyn AuditSink>,
             consent: Arc<ConsentStore>,
             rate: Arc<RateLimiter>,
             token: Arc<RwLock<Token>>,
         ) -> DrawkovMcp {
-            DrawkovMcp::new(sink, doc, history, audit, consent, rate, token)
+            DrawkovMcp::new(sink, doc, history, selection, audit, consent, rate, token)
         }
         let _ = accepts_no_path;
     }

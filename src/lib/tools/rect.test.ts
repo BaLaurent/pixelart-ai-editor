@@ -15,7 +15,7 @@ function ctx(overrides?: Partial<ToolCtx>): ToolCtx {
   return {
     view: VIEW,
     color: '#00ff00ff',
-    layer: null,
+    layer_id: null,
     brush: { size: 1, dithering: false, pattern: null, invert: false },
     ...overrides,
   };
@@ -42,7 +42,7 @@ describe('RectTool (outline)', () => {
       expect(cmds[0].to).toEqual({ x: 8, y: 6 });
       expect(cmds[0].filled).toBe(false);
       expect(cmds[0].color).toBe('#00ff00ff');
-      expect(cmds[0].layer).toBeNull();
+      expect(cmds[0].layer_id).toBeNull();
     }
   });
 

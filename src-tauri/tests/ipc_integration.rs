@@ -23,6 +23,8 @@ fn draw_pixel_increments_revision_and_sets_pixel() {
             Actor::Human,
             Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 3, y: 7 },
                 color: Color::Rgba(255, 0, 128, 255),
@@ -52,6 +54,8 @@ fn undo_redo_reverts_and_reapplies() {
         Actor::Human,
         Command::DrawPixel {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             frame: None,
             at: Coord { x: 0, y: 0 },
             color: Color::Rgba(1, 2, 3, 255),
@@ -151,8 +155,16 @@ fn new_layer_and_delete_layer_change_count() {
     assert_eq!(after, before + 1, "layer count must increase");
 
     // Delete the newly added layer (index 1).
-    sink.submit(Actor::Human, Command::DeleteLayer { layer: 1 }, None)
-        .expect("delete_layer must succeed");
+    sink.submit(
+        Actor::Human,
+        Command::DeleteLayer {
+            layer: None,
+            layer_id: None,
+            layer_name: Some("Layer 2".into()),
+        },
+        None,
+    )
+    .expect("delete_layer must succeed");
 
     let final_count = engine.snapshot().layers().len();
     assert_eq!(final_count, before, "layer count must return to original");
@@ -220,6 +232,8 @@ fn ai_panic_rollback_reverts_ai_patches() {
         Actor::Human,
         Command::DrawPixel {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             frame: None,
             at: Coord { x: 0, y: 0 },
             color: Color::Rgba(255, 0, 0, 255),
@@ -234,6 +248,8 @@ fn ai_panic_rollback_reverts_ai_patches() {
         Actor::Ai(ai_id.clone()),
         Command::DrawPixel {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             frame: None,
             at: Coord { x: 5, y: 5 },
             color: Color::Rgba(0, 255, 0, 255),
@@ -284,6 +300,8 @@ fn update_channel_receives_notification() {
         Actor::Human,
         Command::DrawPixel {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             frame: None,
             at: Coord { x: 1, y: 1 },
             color: Color::Rgba(10, 20, 30, 255),
@@ -340,6 +358,8 @@ fn selection_constrains_drawing() {
         Actor::Human,
         Command::SelectRegion {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             from: Coord { x: 2, y: 2 },
             to: Coord { x: 5, y: 5 },
         },
@@ -352,6 +372,8 @@ fn selection_constrains_drawing() {
         Actor::Human,
         Command::DrawLine {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             frame: None,
             from: Coord { x: 0, y: 3 },
             to: Coord { x: 15, y: 3 },
@@ -389,6 +411,8 @@ fn freeform_mask_constrains_drawing() {
         Actor::Human,
         Command::SelectMask {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             pixels: vec![Coord { x: 4, y: 4 }, Coord { x: 5, y: 4 }],
         },
         None,
@@ -399,6 +423,8 @@ fn freeform_mask_constrains_drawing() {
         Actor::Human,
         Command::DrawRect {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             frame: None,
             from: Coord { x: 0, y: 0 },
             to: Coord { x: 15, y: 15 },
@@ -436,6 +462,8 @@ fn clear_selection_lifts_constraint() {
         Actor::Human,
         Command::SelectRegion {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             from: Coord { x: 0, y: 0 },
             to: Coord { x: 0, y: 0 },
         },
@@ -449,6 +477,8 @@ fn clear_selection_lifts_constraint() {
         Actor::Human,
         Command::DrawPixel {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             frame: None,
             at: Coord { x: 9, y: 9 },
             color: Color::Rgba(1, 2, 3, 255),
@@ -475,6 +505,8 @@ fn copy_then_paste_round_trip() {
         Actor::Human,
         Command::DrawPixel {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             frame: None,
             at: Coord { x: 1, y: 1 },
             color: Color::Rgba(7, 8, 9, 255),
@@ -486,6 +518,8 @@ fn copy_then_paste_round_trip() {
         Actor::Human,
         Command::SelectRegion {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             from: Coord { x: 1, y: 1 },
             to: Coord { x: 1, y: 1 },
         },
@@ -498,6 +532,8 @@ fn copy_then_paste_round_trip() {
         Command::Paste {
             at: Some(Coord { x: 10, y: 10 }),
             layer: None,
+            layer_id: None,
+            layer_name: None,
         },
         None,
     )

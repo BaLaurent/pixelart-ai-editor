@@ -17,10 +17,13 @@ use arc_swap::ArcSwap;
 use parking_lot::{Mutex, RwLock};
 
 use drawkov_core::start_engine_blank;
-use drawkov_lib::state::{AppCommandSink, AppDocRead, AppHistoryRead, EngineHandles};
+use drawkov_lib::state::{
+    AppCommandSink, AppDocRead, AppHistoryRead, AppSelectionRead, EngineHandles,
+};
 use drawkov_mcp::{build_service, DrawkovMcp, McpConfig};
 use drawkov_model::{
-    AuditEntry, AuditKind, AuditSink, ColorMode, CommandSink, DocRead, HistoryRead, Settings,
+    AuditEntry, AuditKind, AuditSink, ColorMode, CommandSink, DocRead, HistoryRead, SelectionRead,
+    Settings,
 };
 use drawkov_security::{generate_token, ConsentStore, RateLimiter};
 use drawkov_testkit::client::{McpClientConfig, McpTestClient};
@@ -52,6 +55,7 @@ async fn spawn_server() -> Harness {
     let app_sink: Arc<dyn CommandSink> = Arc::new(AppCommandSink(Arc::clone(&handles)));
     let app_doc: Arc<dyn DocRead> = Arc::new(AppDocRead(Arc::clone(&handles)));
     let app_history: Arc<dyn HistoryRead> = Arc::new(AppHistoryRead(Arc::clone(&handles)));
+    let app_selection: Arc<dyn SelectionRead> = Arc::new(AppSelectionRead(Arc::clone(&handles)));
 
     let audit = Arc::new(RecordingAudit::default());
     let audit_dyn: Arc<dyn AuditSink> = audit.clone();
@@ -65,6 +69,7 @@ async fn spawn_server() -> Harness {
         app_sink,
         app_doc,
         app_history,
+        app_selection,
         audit_dyn,
         Arc::clone(&consent),
         rate,
@@ -472,4 +477,150 @@ async fn e2e_surgical_undo_via_mcp() {
         )
         .await;
     assert!(bogus.is_err(), "unknown history_id must be rejected");
+}
+
+/// End-to-end proof of the selection-feedback fix over the REAL MCP HTTP stack.
+///
+/// `get_selection` reflects the active selection; a pixel draw clipped by it
+/// reports `affected:0` together with a `selection` block, so the masking is
+/// self-explaining instead of a silent no-op. Clearing the selection makes
+/// `get_selection` return null and draws apply again.
+#[tokio::test]
+async fn e2e_selection_feedback_via_mcp() {
+    let h = spawn_server().await;
+    let mut client = McpTestClient::new(McpClientConfig::localhost(h.port, h.token.clone()));
+    client.initialize().await.expect("initialize");
+    let session = client.session_id().expect("session id").to_string();
+
+    // get_selection is advertised over the wire.
+    let tools = client.list_tools().await.expect("list_tools");
+    assert!(
+        tools.iter().any(|t| t.name == "get_selection"),
+        "get_selection tool must be advertised"
+    );
+
+    // Default-allow once any deny is cleared.
+    h.consent.revoke(&session);
+
+    // Parse a tool result's JSON text payload.
+    let body = |r: &serde_json::Value| -> serde_json::Value {
+        let text = r["content"][0]["text"].as_str().expect("tool result text");
+        serde_json::from_str(text).expect("tool result text is JSON")
+    };
+
+    client
+        .call_tool(
+            "new_document",
+            json!({"width":8,"height":8,"color_mode":"rgba"}),
+        )
+        .await
+        .expect("new_document");
+
+    // No selection yet.
+    let sel = client
+        .call_tool("get_selection", json!({}))
+        .await
+        .expect("get_selection");
+    assert!(body(&sel).is_null(), "no selection on a fresh document");
+
+    // Select a 2x2 region (0,0)..=(1,1).
+    client
+        .call_tool(
+            "select_region",
+            json!({"layer":null,"from_x":0,"from_y":0,"to_x":1,"to_y":1}),
+        )
+        .await
+        .expect("select_region");
+    let sel = body(
+        &client
+            .call_tool("get_selection", json!({}))
+            .await
+            .expect("get_selection"),
+    );
+    assert_eq!(sel["pixel_count"].as_u64(), Some(4), "2x2 selection = 4 px");
+    assert_eq!(sel["bounds"], json!([0, 0, 1, 1]), "selection bbox");
+
+    // Draw OUTSIDE the selection -> masked to nothing, but the response carries
+    // the active selection that clipped it (the core friction this fix removes).
+    let out = body(
+        &client
+            .call_tool("draw_pixel", json!({"x":5,"y":5,"color":"#ff0000ff"}))
+            .await
+            .expect("draw_pixel outside"),
+    );
+    assert_eq!(
+        out["affected"].as_u64(),
+        Some(0),
+        "a draw outside the selection is masked"
+    );
+    assert_eq!(
+        out["selection"]["pixel_count"].as_u64(),
+        Some(4),
+        "a masked draw must report the selection that clipped it"
+    );
+
+    // Draw INSIDE the selection -> applied, selection still reported.
+    let inside = body(
+        &client
+            .call_tool("draw_pixel", json!({"x":0,"y":0,"color":"#00ff00ff"}))
+            .await
+            .expect("draw_pixel inside"),
+    );
+    assert_eq!(
+        inside["affected"].as_u64(),
+        Some(1),
+        "a draw inside the selection applies"
+    );
+    assert!(
+        inside.get("selection").is_some(),
+        "the active selection is still reported"
+    );
+
+    // set_pixels carries the selection block too (alongside requested/clipped).
+    let sp = body(
+        &client
+            .call_tool(
+                "set_pixels",
+                json!({"pixels":[{"x":7,"y":7,"color":"#0000ffff"}]}),
+            )
+            .await
+            .expect("set_pixels"),
+    );
+    assert_eq!(
+        sp["affected"].as_u64(),
+        Some(0),
+        "set_pixels outside the selection is masked"
+    );
+    assert_eq!(sp["clipped"].as_u64(), Some(1), "one pixel clipped");
+    assert!(
+        sp.get("selection").is_some(),
+        "set_pixels reports the active selection"
+    );
+
+    // Clear the selection -> get_selection null, draws apply again with no block.
+    client
+        .call_tool("clear_selection", json!({}))
+        .await
+        .expect("clear_selection");
+    let sel = client
+        .call_tool("get_selection", json!({}))
+        .await
+        .expect("get_selection");
+    assert!(body(&sel).is_null(), "selection cleared reads as null");
+
+    let free = body(
+        &client
+            .call_tool("draw_pixel", json!({"x":5,"y":5,"color":"#ffffffff"}))
+            .await
+            .expect("draw_pixel after clear"),
+    );
+    assert_eq!(
+        free["affected"].as_u64(),
+        Some(1),
+        "a draw applies once the selection is cleared"
+    );
+    assert!(
+        free.get("selection").is_none(),
+        "no selection block once nothing is selected"
+    );
 }

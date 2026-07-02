@@ -49,14 +49,15 @@ export function rotatePixels90CW(
   pixels: Array<{ at: Coord; color: string }>,
   canvasWidth: number,
   _canvasHeight: number,
-  layer: number | null,
+  layer_id: string | null,
 ): Command {
   // 90° CW: (x, y) → (height - 1 - y, x)   [height of source = canvasHeight]
   // After rotation the image dimensions are swapped, but the command targets the same
   // canvas so we use canvasWidth as the new height index.
   return {
     type: 'set_pixels',
-    layer: layer ?? null,
+    layer_id: layer_id ?? null,
+    layer_name: null,
     pixels: pixels.map(({ at, color }) => ({ at: { x: canvasWidth - 1 - at.y, y: at.x }, color })),
   };
 }
@@ -68,11 +69,12 @@ export function rotatePixels90CW(
 export function mirrorPixelsX(
   pixels: Array<{ at: Coord; color: string }>,
   canvasWidth: number,
-  layer: number | null,
+  layer_id: string | null,
 ): Command {
   return {
     type: 'set_pixels',
-    layer: layer ?? null,
+    layer_id: layer_id ?? null,
+    layer_name: null,
     pixels: pixels.map(({ at, color }) => ({ at: { x: canvasWidth - 1 - at.x, y: at.y }, color })),
   };
 }
@@ -84,11 +86,12 @@ export function mirrorPixelsX(
 export function mirrorPixelsY(
   pixels: Array<{ at: Coord; color: string }>,
   canvasHeight: number,
-  layer: number | null,
+  layer_id: string | null,
 ): Command {
   return {
     type: 'set_pixels',
-    layer: layer ?? null,
+    layer_id: layer_id ?? null,
+    layer_name: null,
     pixels: pixels.map(({ at, color }) => ({ at: { x: at.x, y: canvasHeight - 1 - at.y }, color })),
   };
 }

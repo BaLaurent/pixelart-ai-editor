@@ -19,15 +19,18 @@ use crate::validate;
 
 // ─── DrawLine (Bresenham) ──────────────────────────────────────────────────
 
+#[allow(clippy::too_many_arguments)]
 pub fn apply_draw_line_raw(
     doc: &mut Document,
     layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
     frame: usize,
     from: Coord,
     to: Coord,
     color: Color,
 ) -> Result<(Patch, Patch, u64), CoreError> {
-    let layer_idx = validate::resolve_layer(layer, doc);
+    let layer_idx = validate::resolve_layer_ref(layer, layer_id, layer_name, true, doc)?;
     validate::validate_coord(from.x, from.y, doc)?;
     validate::validate_color_for_mode(color, doc.color_mode)?;
     validate::validate_layer_unlocked(layer_idx, doc)?;
@@ -79,16 +82,19 @@ fn bresenham_line(mut x0: i64, mut y0: i64, x1: i64, y1: i64) -> Vec<(i64, i64)>
 
 // ─── DrawRect ──────────────────────────────────────────────────────────────
 
+#[allow(clippy::too_many_arguments)]
 pub fn apply_draw_rect_raw(
     doc: &mut Document,
     layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
     frame: usize,
     from: Coord,
     to: Coord,
     color: Color,
     filled: bool,
 ) -> Result<(Patch, Patch, u64), CoreError> {
-    let layer_idx = validate::resolve_layer(layer, doc);
+    let layer_idx = validate::resolve_layer_ref(layer, layer_id, layer_name, true, doc)?;
     validate::validate_coord(from.x, from.y, doc)?;
     validate::validate_color_for_mode(color, doc.color_mode)?;
     validate::validate_layer_unlocked(layer_idx, doc)?;
@@ -142,6 +148,8 @@ pub fn apply_draw_rect_raw(
 pub fn apply_draw_ellipse_raw(
     doc: &mut Document,
     layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
     frame: usize,
     center: Coord,
     rx: u32,
@@ -149,7 +157,7 @@ pub fn apply_draw_ellipse_raw(
     color: Color,
     filled: bool,
 ) -> Result<(Patch, Patch, u64), CoreError> {
-    let layer_idx = validate::resolve_layer(layer, doc);
+    let layer_idx = validate::resolve_layer_ref(layer, layer_id, layer_name, true, doc)?;
     validate::validate_coord(center.x, center.y, doc)?;
     validate::validate_color_for_mode(color, doc.color_mode)?;
     validate::validate_layer_unlocked(layer_idx, doc)?;
@@ -276,9 +284,12 @@ fn plot4(pts: &mut Vec<(i64, i64)>, cx: i64, cy: i64, x: i64, y: i64) {
 
 // ─── DrawCurve ─────────────────────────────────────────────────────────────
 
+#[allow(clippy::too_many_arguments)]
 pub fn apply_draw_curve_raw(
     doc: &mut Document,
     layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
     frame: usize,
     points: Vec<Coord>,
     color: Color,
@@ -288,7 +299,7 @@ pub fn apply_draw_curve_raw(
             "DrawCurve requires at least 2 points".into(),
         ));
     }
-    let layer_idx = validate::resolve_layer(layer, doc);
+    let layer_idx = validate::resolve_layer_ref(layer, layer_id, layer_name, true, doc)?;
     validate::validate_coord(points[0].x, points[0].y, doc)?;
     validate::validate_color_for_mode(color, doc.color_mode)?;
     validate::validate_layer_unlocked(layer_idx, doc)?;
@@ -315,14 +326,17 @@ pub fn apply_draw_curve_raw(
 
 // ─── FillBucket (4-connectivity BFS) ─────────────────────────────────────
 
+#[allow(clippy::too_many_arguments)]
 pub fn apply_fill_bucket_raw(
     doc: &mut Document,
     layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
     frame: usize,
     at: Coord,
     color: Color,
 ) -> Result<(Patch, Patch, u64), CoreError> {
-    let layer_idx = validate::resolve_layer(layer, doc);
+    let layer_idx = validate::resolve_layer_ref(layer, layer_id, layer_name, true, doc)?;
     validate::validate_coord(at.x, at.y, doc)?;
     validate::validate_color_for_mode(color, doc.color_mode)?;
     validate::validate_layer_unlocked(layer_idx, doc)?;
@@ -438,6 +452,8 @@ mod tests {
         let (_, _, affected) = apply_draw_line_raw(
             &mut doc,
             None,
+            None,
+            None,
             0,
             Coord { x: 0, y: 4 },
             Coord { x: 5, y: 4 },
@@ -457,6 +473,8 @@ mod tests {
             apply_draw_line_raw(
                 &mut doc,
                 None,
+                None,
+                None,
                 0,
                 Coord { x: 10, y: 0 },
                 Coord { x: 3, y: 3 },
@@ -472,6 +490,8 @@ mod tests {
         let (_, _, affected) = apply_draw_line_raw(
             &mut doc,
             None,
+            None,
+            None,
             0,
             Coord { x: 2, y: 2 },
             Coord { x: 8, y: 2 },
@@ -486,6 +506,8 @@ mod tests {
         let mut doc = make_rgba_doc(8, 8);
         let (_, _, affected) = apply_draw_rect_raw(
             &mut doc,
+            None,
+            None,
             None,
             0,
             Coord { x: 1, y: 1 },
@@ -508,6 +530,8 @@ mod tests {
         apply_draw_rect_raw(
             &mut doc,
             None,
+            None,
+            None,
             0,
             Coord { x: 1, y: 1 },
             Coord { x: 4, y: 4 },
@@ -526,9 +550,19 @@ mod tests {
     #[test]
     fn draw_ellipse_filled_center_set() {
         let mut doc = make_rgba_doc(16, 16);
-        let (_, _, affected) =
-            apply_draw_ellipse_raw(&mut doc, None, 0, Coord { x: 7, y: 7 }, 3, 3, red(), true)
-                .unwrap();
+        let (_, _, affected) = apply_draw_ellipse_raw(
+            &mut doc,
+            None,
+            None,
+            None,
+            0,
+            Coord { x: 7, y: 7 },
+            3,
+            3,
+            red(),
+            true,
+        )
+        .unwrap();
         assert!(affected > 0);
         assert_eq!(doc.cels[0].buffer.get(7, 7), Some([255, 0, 0, 255]));
     }
@@ -536,9 +570,19 @@ mod tests {
     #[test]
     fn draw_ellipse_outline_produces_pixels() {
         let mut doc = make_rgba_doc(16, 16);
-        let (_, _, affected) =
-            apply_draw_ellipse_raw(&mut doc, None, 0, Coord { x: 7, y: 7 }, 3, 2, red(), false)
-                .unwrap();
+        let (_, _, affected) = apply_draw_ellipse_raw(
+            &mut doc,
+            None,
+            None,
+            None,
+            0,
+            Coord { x: 7, y: 7 },
+            3,
+            2,
+            red(),
+            false,
+        )
+        .unwrap();
         assert!(affected > 0);
     }
 
@@ -548,6 +592,8 @@ mod tests {
         assert!(matches!(
             apply_draw_ellipse_raw(
                 &mut doc,
+                None,
+                None,
                 None,
                 0,
                 Coord { x: 20, y: 20 },
@@ -564,7 +610,15 @@ mod tests {
     fn draw_curve_too_few_points() {
         let mut doc = make_rgba_doc(8, 8);
         assert!(matches!(
-            apply_draw_curve_raw(&mut doc, None, 0, vec![Coord { x: 0, y: 0 }], red()),
+            apply_draw_curve_raw(
+                &mut doc,
+                None,
+                None,
+                None,
+                0,
+                vec![Coord { x: 0, y: 0 }],
+                red()
+            ),
             Err(CoreError::InvalidParams(_))
         ));
     }
@@ -577,7 +631,8 @@ mod tests {
             Coord { x: 4, y: 0 },
             Coord { x: 4, y: 4 },
         ];
-        let (_, _, affected) = apply_draw_curve_raw(&mut doc, None, 0, pts, blue()).unwrap();
+        let (_, _, affected) =
+            apply_draw_curve_raw(&mut doc, None, None, None, 0, pts, blue()).unwrap();
         assert!(affected >= 8, "L-shape: got {affected}");
         assert_eq!(doc.cels[0].buffer.get(0, 0), Some([0, 0, 255, 255]));
         assert_eq!(doc.cels[0].buffer.get(4, 4), Some([0, 0, 255, 255]));
@@ -589,6 +644,8 @@ mod tests {
         apply_draw_rect_raw(
             &mut doc,
             None,
+            None,
+            None,
             0,
             Coord { x: 0, y: 0 },
             Coord { x: 3, y: 3 },
@@ -596,7 +653,7 @@ mod tests {
             false,
         )
         .unwrap();
-        apply_fill_bucket_raw(&mut doc, None, 0, Coord { x: 1, y: 1 }, red()).unwrap();
+        apply_fill_bucket_raw(&mut doc, None, None, None, 0, Coord { x: 1, y: 1 }, red()).unwrap();
         assert_eq!(doc.cels[0].buffer.get(1, 1), Some([255, 0, 0, 255]));
         assert_eq!(doc.cels[0].buffer.get(2, 2), Some([255, 0, 0, 255]));
         assert_eq!(doc.cels[0].buffer.get(0, 0), Some([0, 0, 255, 255]));
@@ -606,7 +663,8 @@ mod tests {
     fn fill_bucket_empty_canvas_fills_all() {
         let mut doc = make_rgba_doc(4, 4);
         let (_, _, affected) =
-            apply_fill_bucket_raw(&mut doc, None, 0, Coord { x: 0, y: 0 }, red()).unwrap();
+            apply_fill_bucket_raw(&mut doc, None, None, None, 0, Coord { x: 0, y: 0 }, red())
+                .unwrap();
         assert_eq!(affected, 16);
     }
 
@@ -616,6 +674,8 @@ mod tests {
         apply_draw_line_raw(
             &mut doc,
             None,
+            None,
+            None,
             0,
             Coord { x: 0, y: 0 },
             Coord { x: 0, y: 0 },
@@ -623,7 +683,8 @@ mod tests {
         )
         .unwrap();
         let (_, _, affected) =
-            apply_fill_bucket_raw(&mut doc, None, 0, Coord { x: 0, y: 0 }, red()).unwrap();
+            apply_fill_bucket_raw(&mut doc, None, None, None, 0, Coord { x: 0, y: 0 }, red())
+                .unwrap();
         assert_eq!(affected, 0);
     }
 
@@ -631,7 +692,7 @@ mod tests {
     fn fill_bucket_oob_rejected() {
         let mut doc = make_rgba_doc(4, 4);
         assert!(matches!(
-            apply_fill_bucket_raw(&mut doc, None, 0, Coord { x: 10, y: 0 }, red()),
+            apply_fill_bucket_raw(&mut doc, None, None, None, 0, Coord { x: 10, y: 0 }, red()),
             Err(CoreError::InvalidParams(_))
         ));
     }
@@ -641,6 +702,8 @@ mod tests {
         let mut doc = make_rgba_doc(8, 8);
         let (inv, _, _) = apply_draw_line_raw(
             &mut doc,
+            None,
+            None,
             None,
             0,
             Coord { x: 0, y: 0 },
@@ -665,6 +728,8 @@ mod tests {
             apply_draw_line_raw(
                 &mut doc,
                 None,
+                None,
+                None,
                 0,
                 Coord { x: 0, y: 0 },
                 Coord { x: 1, y: 1 },
@@ -673,7 +738,7 @@ mod tests {
             Err(CoreError::LockedLayer)
         ));
         assert!(matches!(
-            apply_fill_bucket_raw(&mut doc, None, 0, Coord { x: 0, y: 0 }, red()),
+            apply_fill_bucket_raw(&mut doc, None, None, None, 0, Coord { x: 0, y: 0 }, red()),
             Err(CoreError::LockedLayer)
         ));
     }

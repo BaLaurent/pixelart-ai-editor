@@ -1,49 +1,49 @@
 {
-  "name": "walk-anim-4frame",
   "commands": [
     {
-      "type": "rename_layer",
-      "layer": 0,
-      "name": "walk"
-    },
-    {
-      "type": "add_frame",
-      "after": null
-    },
-    {
-      "type": "add_frame",
-      "after": null
-    },
-    {
-      "type": "add_frame",
-      "after": null
-    },
-    {
-      "type": "add_frame_tag",
+      "layer_name": "Layer 1",
       "name": "walk",
+      "type": "rename_layer"
+    },
+    {
+      "after": null,
+      "type": "add_frame"
+    },
+    {
+      "after": null,
+      "type": "add_frame"
+    },
+    {
+      "after": null,
+      "type": "add_frame"
+    },
+    {
+      "direction": "forward",
       "from_frame": 0,
+      "name": "walk",
       "to_frame": 3,
-      "direction": "forward"
+      "type": "add_frame_tag"
     },
     {
-      "type": "set_frame_duration",
+      "duration_ms": 100,
       "index": 0,
-      "duration_ms": 100
+      "type": "set_frame_duration"
     },
     {
-      "type": "set_frame_duration",
+      "duration_ms": 100,
       "index": 1,
-      "duration_ms": 100
+      "type": "set_frame_duration"
     },
     {
-      "type": "set_frame_duration",
+      "duration_ms": 100,
       "index": 2,
-      "duration_ms": 100
+      "type": "set_frame_duration"
     },
     {
-      "type": "set_frame_duration",
+      "duration_ms": 100,
       "index": 3,
-      "duration_ms": 100
+      "type": "set_frame_duration"
     }
-  ]
+  ],
+  "name": "walk-anim-4frame"
 }

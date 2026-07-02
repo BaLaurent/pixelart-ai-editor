@@ -534,7 +534,12 @@ impl HistoryStack {
 
     /// Most-recent-first summaries of undoable entries, optionally filtered to a
     /// single `actor`, capped at `limit`.
-    pub fn summaries(&self, actor: Option<&Actor>, limit: usize) -> Vec<HistorySummary> {
+    pub fn summaries(
+        &self,
+        actor: Option<&Actor>,
+        offset: usize,
+        limit: usize,
+    ) -> Vec<HistorySummary> {
         self.entries
             .iter()
             .rev()
@@ -542,6 +547,7 @@ impl HistoryStack {
                 Some(a) => &e.actor == a,
                 None => true,
             })
+            .skip(offset)
             .take(limit)
             .map(|e| HistorySummary {
                 id: e.id.to_string(),
@@ -1150,7 +1156,7 @@ mod tests {
         stack.push(a2);
 
         // Filtered to the AI, newest first, with labels and formatted actor.
-        let ai_only = stack.summaries(Some(&Actor::Ai("bot".into())), 10);
+        let ai_only = stack.summaries(Some(&Actor::Ai("bot".into())), 0, 10);
         assert_eq!(ai_only.len(), 2);
         assert_eq!(ai_only[0].id, a2_id.to_string());
         assert_eq!(ai_only[0].label, "set_pixels");
@@ -1158,9 +1164,15 @@ mod tests {
         assert_eq!(ai_only[0].revision, 3);
         assert_eq!(ai_only[1].id, a1_id.to_string());
         // Limit caps the count; no filter returns every actor's entries.
-        assert_eq!(stack.summaries(None, 1).len(), 1);
-        assert_eq!(stack.summaries(None, 10).len(), 3);
-        assert_eq!(stack.summaries(None, 10)[2].actor, "human");
+        assert_eq!(stack.summaries(None, 0, 1).len(), 1);
+        assert_eq!(stack.summaries(None, 0, 10).len(), 3);
+        assert_eq!(stack.summaries(None, 0, 10)[2].actor, "human");
+        // Offset paginates: skip the newest, then take the rest.
+        let page = stack.summaries(None, 1, 10);
+        assert_eq!(page.len(), 2);
+        assert_eq!(page[0].id, stack.summaries(None, 0, 10)[1].id);
+        // Offset past the end yields nothing.
+        assert!(stack.summaries(None, 10, 10).is_empty());
     }
 
     /// TC-HIST-06: Rollback Safe skips conflicting entries.

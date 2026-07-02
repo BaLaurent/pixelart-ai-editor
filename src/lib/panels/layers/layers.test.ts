@@ -97,35 +97,35 @@ describe('buildNewLayerCmd', () => {
 
 describe('buildDeleteLayerCmd', () => {
   it('emits type delete_layer with the layer z_order', () => {
-    const cmd = buildDeleteLayerCmd(2);
-    expect(cmd).toEqual({ type: 'delete_layer', layer: 2 });
+    const cmd = buildDeleteLayerCmd('c');
+    expect(cmd).toEqual({ type: 'delete_layer', layer_id: 'c' });
   });
 });
 
 describe('buildRenameLayerCmd', () => {
-  it('emits type rename_layer with the layer z_order and new name', () => {
-    const cmd = buildRenameLayerCmd(1, 'Foreground');
-    expect(cmd).toEqual({ type: 'rename_layer', layer: 1, name: 'Foreground' });
+  it('emits type rename_layer with the layer id and new name', () => {
+    const cmd = buildRenameLayerCmd('b', 'Foreground');
+    expect(cmd).toEqual({ type: 'rename_layer', layer_id: 'b', name: 'Foreground' });
   });
 });
 
 describe('buildReorderLayerCmd', () => {
-  it('emits type reorder_layer with layer and new z_order', () => {
-    const cmd = buildReorderLayerCmd(3, 0);
-    expect(cmd).toEqual({ type: 'reorder_layer', layer: 3, z_order: 0 });
+  it('emits type reorder_layer with layer id and new z_order', () => {
+    const cmd = buildReorderLayerCmd('d', 0);
+    expect(cmd).toEqual({ type: 'reorder_layer', layer_id: 'd', z_order: 0 });
   });
 
   it('carries the new z_order, not a delta', () => {
-    const cmd = buildReorderLayerCmd(1, 3);
+    const cmd = buildReorderLayerCmd('b', 3);
     expect(cmd.z_order).toBe(3);
-    expect(cmd.layer).toBe(1);
+    expect(cmd.layer_id).toBe('b');
   });
 });
 
 describe('buildSetActiveLayerCmd', () => {
-  it('emits type set_active_layer with the layer z_order', () => {
-    const cmd = buildSetActiveLayerCmd(2);
-    expect(cmd).toEqual({ type: 'set_active_layer', layer: 2 });
+  it('emits type set_active_layer with the layer id', () => {
+    const cmd = buildSetActiveLayerCmd('c');
+    expect(cmd).toEqual({ type: 'set_active_layer', layer_id: 'c' });
   });
 });
 
@@ -171,31 +171,31 @@ describe('pctToOpacity ↔ opacityToPct roundtrip', () => {
 
 describe('buildSetOpacityCmd', () => {
   it('emits type set_layer_opacity with correct layer and opacity', () => {
-    const cmd = buildSetOpacityCmd(2, 75);
+    const cmd = buildSetOpacityCmd('c', 75);
     expect(cmd.type).toBe('set_layer_opacity');
-    expect(cmd.layer).toBe(2);
+    expect(cmd.layer_id).toBe('c');
     expect(cmd.opacity).toBeCloseTo(0.75);
   });
 
   it('converts slider 0% → opacity 0.0', () => {
-    expect(buildSetOpacityCmd(0, 0).opacity).toBeCloseTo(0.0);
+    expect(buildSetOpacityCmd('a', 0).opacity).toBeCloseTo(0.0);
   });
 
   it('converts slider 100% → opacity 1.0', () => {
-    expect(buildSetOpacityCmd(0, 100).opacity).toBeCloseTo(1.0);
+    expect(buildSetOpacityCmd('a', 100).opacity).toBeCloseTo(1.0);
   });
 });
 
 describe('buildSetBlendModeCmd', () => {
   it('emits type set_blend_mode with correct layer and blend_mode', () => {
-    const cmd = buildSetBlendModeCmd(1, 'multiply');
-    expect(cmd).toEqual({ type: 'set_blend_mode', layer: 1, blend_mode: 'multiply' });
+    const cmd = buildSetBlendModeCmd('b', 'multiply');
+    expect(cmd).toEqual({ type: 'set_blend_mode', layer_id: 'b', blend_mode: 'multiply' });
   });
 
   it('covers every BlendMode value in BLEND_MODES', () => {
     const modes: BlendMode[] = ['normal', 'multiply', 'screen', 'overlay', 'add', 'subtract', 'darken', 'lighten'];
     for (const mode of modes) {
-      const cmd = buildSetBlendModeCmd(0, mode);
+      const cmd = buildSetBlendModeCmd('a', mode);
       expect(cmd.blend_mode).toBe(mode);
     }
   });
@@ -221,9 +221,9 @@ describe('BLEND_MODES', () => {
 // ---------------------------------------------------------------------------
 
 describe('buildMergeLayerCmd', () => {
-  it('emits type merge_layer with the layer z_order', () => {
-    const cmd = buildMergeLayerCmd(2);
-    expect(cmd).toEqual({ type: 'merge_layer', layer: 2 });
+  it('emits type merge_layer with the layer id', () => {
+    const cmd = buildMergeLayerCmd('c');
+    expect(cmd).toEqual({ type: 'merge_layer', layer_id: 'c' });
   });
 });
 
@@ -298,9 +298,9 @@ describe('groupedPanelLayers', () => {
 
     const sections = groupedPanelLayers([groupRoot, child]);
     const root = sections[0].group!;
-    // Opacity command targets the group root's z_order
-    const cmd = buildSetOpacityCmd(root.z_order, 50);
-    expect(cmd).toEqual({ type: 'set_layer_opacity', layer: 5, opacity: 0.5 });
+    // Opacity command targets the group root's id
+    const cmd = buildSetOpacityCmd(root.id, 50);
+    expect(cmd).toEqual({ type: 'set_layer_opacity', layer_id: 'g1', opacity: 0.5 });
   });
 
   it('group visibility uses the group root layer (via onVisibilityToggle with its z_order)', () => {
@@ -315,10 +315,10 @@ describe('groupedPanelLayers', () => {
     expect(root.visible).toBe(true);
   });
 
-  it('merge-down targets the correct z_order', () => {
+  it('merge-down targets the correct layer id', () => {
     // merge_layer command on layer at z_order 2 merges it into z_order 1
-    const cmd = buildMergeLayerCmd(2);
-    expect(cmd).toEqual({ type: 'merge_layer', layer: 2 });
+    const cmd = buildMergeLayerCmd('c');
+    expect(cmd).toEqual({ type: 'merge_layer', layer_id: 'c' });
     // layerBelow confirms z_order 1 is the merge target
     const below = layerBelow([L1, L2], 2);
     expect(below?.z_order).toBe(1);

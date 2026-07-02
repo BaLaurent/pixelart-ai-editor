@@ -7,11 +7,13 @@ use std::time::Duration;
 use drawkov_core::start_engine_blank;
 use drawkov_mcp::{build_service, DrawkovMcp, McpConfig};
 use drawkov_model::{AuditEntry, AuditSink, Settings};
-use drawkov_model::{ColorMode, CommandSink, DocRead, HistoryRead};
+use drawkov_model::{ColorMode, CommandSink, DocRead, HistoryRead, SelectionRead};
 use drawkov_security::{generate_token, ConsentStore, RateLimiter};
 
 use arc_swap::ArcSwap;
-use drawkov_lib::state::{AppCommandSink, AppDocRead, AppHistoryRead, EngineHandles};
+use drawkov_lib::state::{
+    AppCommandSink, AppDocRead, AppHistoryRead, AppSelectionRead, EngineHandles,
+};
 use parking_lot::RwLock;
 
 /// Verify that the MCP server binds successfully, /mcp is reachable on
@@ -26,6 +28,7 @@ async fn mcp_server_binds_and_releases_port() {
     let app_sink: Arc<dyn CommandSink> = Arc::new(AppCommandSink(Arc::clone(&handles)));
     let app_doc: Arc<dyn DocRead> = Arc::new(AppDocRead(Arc::clone(&handles)));
     let app_history: Arc<dyn HistoryRead> = Arc::new(AppHistoryRead(Arc::clone(&handles)));
+    let app_selection: Arc<dyn SelectionRead> = Arc::new(AppSelectionRead(Arc::clone(&handles)));
 
     // Use a no-op audit sink for the test.
     struct NoopAudit;
@@ -43,6 +46,7 @@ async fn mcp_server_binds_and_releases_port() {
         app_sink,
         app_doc,
         app_history,
+        app_selection,
         audit,
         consent,
         rate,

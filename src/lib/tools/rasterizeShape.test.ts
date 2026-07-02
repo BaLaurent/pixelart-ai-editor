@@ -87,7 +87,7 @@ function ctx16(): ToolCtx {
   return {
     view: { zoom: 1, panX: 0, panY: 0, canvasWidth: 16, canvasHeight: 16, rect: { left: 0, top: 0, width: 16, height: 16 } },
     color: COLOR,
-    layer: 0,
+    layer_id: null,
     brush: { size: 1, dithering: false, pattern: null, invert: false },
   };
 }

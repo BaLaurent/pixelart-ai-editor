@@ -1117,6 +1117,7 @@ dependencies = [
  "drawkov-model",
  "drawkov-render",
  "drawkov-security",
+ "image 0.25.10",
  "parking_lot",
  "rmcp",
  "schemars 1.2.1",

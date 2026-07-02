@@ -183,6 +183,7 @@ fn start_mcp_server(state: &AppState) -> Result<ServerStatus, IpcError> {
         Arc::clone(&state.app_sink) as Arc<dyn drawkov_model::CommandSink>,
         Arc::clone(&state.app_doc) as Arc<dyn drawkov_model::DocRead>,
         Arc::clone(&state.app_history) as Arc<dyn drawkov_model::HistoryRead>,
+        Arc::clone(&state.app_selection) as Arc<dyn drawkov_model::SelectionRead>,
         Arc::clone(&state.db) as Arc<dyn drawkov_model::AuditSink>,
         Arc::clone(&state.consent),
         Arc::clone(&state.rate),

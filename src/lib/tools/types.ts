@@ -64,8 +64,8 @@ export interface ToolCtx {
   view: ViewState;
   /** Current foreground color: '#rrggbbaa' (RGBA) or decimal-index string (indexed mode). */
   color: Color;
-  /** Active layer index; null = backend uses its own active layer. */
-  layer: number | null;
+  /** UUID of the active layer; null = backend uses its own active layer. */
+  layer_id: string | null;
   brush: BrushSettings;
   /** Pipette fires this instead of a Command. Optional — only wire when needed. */
   onPickColor?: OnPickColor;

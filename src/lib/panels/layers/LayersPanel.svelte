@@ -16,22 +16,12 @@
      */
     activeLayer: number | null;
     onCommand: (cmd: Command) => void;
-    /**
-     * Fired when the user toggles layer visibility.
-     * Contract gap: no CmdSetLayerVisible exists — FeShell must handle this
-     * via a custom IPC call or optimistic UI until the contract is extended.
-     */
-    onVisibilityToggle: (zOrder: number, visible: boolean) => void;
-    /**
-     * Fired when the user toggles the layer lock.
-     * Contract gap: no CmdSetLayerLocked exists — same note as above.
-     */
-    onLockToggle: (zOrder: number, locked: boolean) => void;
-    /**
-     * Fired when the user assigns a layer to a group (or removes from group).
-     * Contract gap: no CmdAssignGroup command exists — FeShell handles this.
-     */
-    onAssignGroup: (layerZOrder: number, groupId: string | null) => void;
+    /** Fired when the user toggles layer visibility; targets by layer UUID. */
+    onVisibilityToggle: (layerId: string, visible: boolean) => void;
+    /** Fired when the user toggles the layer lock; targets by layer UUID. */
+    onLockToggle: (layerId: string, locked: boolean) => void;
+    /** Fired when the user assigns a layer to a group (or removes it); targets by layer UUID. */
+    onAssignGroup: (layerId: string, groupId: string | null) => void;
   }
 
   const {
@@ -43,8 +33,8 @@
     onAssignGroup,
   }: Props = $props();
 
-  // z_order of layer being dragged
-  let draggingZOrder = $state<number | null>(null);
+  // UUID of layer being dragged
+  let draggingLayerId = $state<string | null>(null);
 
   // Derived: layers structured for panel display
   const sections = $derived(groupedPanelLayers(layers));
@@ -55,8 +45,8 @@
   );
   const groupLayers = $derived(layers.filter((l) => groupRootIds.has(l.id)));
 
-  function handleDragStart(zOrder: number) {
-    draggingZOrder = zOrder;
+  function handleDragStart(layerId: string) {
+    draggingLayerId = layerId;
   }
 
   function handleDragOver(targetZOrder: number, event: DragEvent) {
@@ -64,10 +54,13 @@
   }
 
   function handleDrop(targetZOrder: number) {
-    if (draggingZOrder !== null && draggingZOrder !== targetZOrder) {
-      onCommand(buildReorderLayerCmd(draggingZOrder, targetZOrder));
+    if (draggingLayerId !== null) {
+      const dragged = layers.find((l) => l.id === draggingLayerId);
+      if (dragged && dragged.z_order !== targetZOrder) {
+        onCommand(buildReorderLayerCmd(draggingLayerId, targetZOrder));
+      }
     }
-    draggingZOrder = null;
+    draggingLayerId = null;
   }
 
   function isLayerActive(zOrder: number): boolean {

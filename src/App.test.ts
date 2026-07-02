@@ -9,6 +9,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, fireEvent } from '@testing-library/svelte';
+import { flushSync } from 'svelte';
 
 // ---- jsdom polyfills -------------------------------------------------------
 // jsdom (as of v26) does not implement PointerEvent or setPointerCapture.
@@ -40,6 +41,7 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
 import App from './App.svelte';
 import { view } from '$lib/store/view.svelte.js';
 import { selection } from '$lib/store/selection.svelte.js';
+import { doc } from '$lib/store/document.svelte.js';
 import { setCel } from '$lib/store/pixelCache.svelte.js';
 import { governance } from '$lib/store/governance.svelte.js';
 
@@ -423,7 +425,7 @@ describe('Selection move + paste', () => {
     await fireEvent.keyDown(window, { key: 'v', ctrlKey: true, bubbles: true });
 
     // Cursor never entered the canvas → backend-centred paste.
-    expect(emitted('paste').at(-1)).toMatchObject({ at: null, layer: 0 });
+    expect(emitted('paste').at(-1)).toMatchObject({ at: null, layer_id: 'L1' });
     // 16×16 canvas, 2×2 clip → top-left (7,7); the exact footprint is reselected.
     expect(emitted('select_mask').at(-1)?.pixels).toEqual([
       { x: 7, y: 7 }, { x: 8, y: 7 }, { x: 7, y: 8 }, { x: 8, y: 8 },
@@ -447,7 +449,7 @@ describe('Selection move + paste', () => {
     await fireEvent.keyDown(window, { key: 'v', ctrlKey: true, bubbles: true });
 
     // cursor (4,4), 2×2 clip → top-left (3,3) — centred on the cursor pixel.
-    expect(emitted('paste').at(-1)).toMatchObject({ at: { x: 3, y: 3 }, layer: 0 });
+    expect(emitted('paste').at(-1)).toMatchObject({ at: { x: 3, y: 3 }, layer_id: 'L1' });
     expect(emitted('select_mask').at(-1)?.pixels).toEqual([
       { x: 3, y: 3 }, { x: 4, y: 3 }, { x: 3, y: 4 }, { x: 4, y: 4 },
     ]);
@@ -733,5 +735,86 @@ describe('Brush cursor visibility', () => {
     // OS cursor must reappear instead of vanishing.
     await fireEvent.pointerMove(canvas, { clientX: 30, clientY: 30, buttons: 0, pointerId: 1 });
     expect(canvas.classList.contains('cursor-hidden')).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('Selection reconciliation (BE→FE)', () => {
+  // Flush Svelte effects, then drain microtasks so the async reconcile (mocked
+  // invoke resolves on the microtask queue) completes — no wall-clock timers.
+  async function settleEffects(): Promise<void> {
+    flushSync();
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+  }
+
+  beforeEach(() => {
+    doc.selectionEpoch = 0;
+    selection.active = false;
+    selection.mask = [];
+    view.activeTool = 'pencil';
+  });
+
+  it('pulls the backend mask into the selection store when selectionEpoch advances', async () => {
+    const base = mockInvoke.getMockImplementation()!;
+    mockInvoke.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === 'get_selection') return { layer: 0, pixels: [{ x: 1, y: 1 }, { x: 2, y: 2 }] };
+      return base(cmd, args);
+    });
+    render(App);
+    await settleEffects();
+
+    doc.selectionEpoch = 1;
+    await settleEffects();
+
+    expect(mockInvoke).toHaveBeenCalledWith('get_selection');
+    expect(selection.active).toBe(true);
+    expect(selection.mask).toEqual([{ x: 1, y: 1 }, { x: 2, y: 2 }]);
+  });
+
+  it('clears the selection mirror when the backend reports no selection', async () => {
+    const base = mockInvoke.getMockImplementation()!;
+    mockInvoke.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === 'get_selection') return null;
+      return base(cmd, args);
+    });
+    selection.active = true;
+    selection.mask = [{ x: 4, y: 4 }];
+    render(App);
+    await settleEffects();
+
+    doc.selectionEpoch = 3;
+    await settleEffects();
+
+    expect(selection.active).toBe(false);
+    expect(selection.mask).toHaveLength(0);
+  });
+
+  it('does not pull while a gesture owns the selection overlay', async () => {
+    const base = mockInvoke.getMockImplementation()!;
+    mockInvoke.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === 'get_selection') return { layer: 0, pixels: [{ x: 9, y: 9 }] };
+      return base(cmd, args);
+    });
+    const { getByTestId } = render(App);
+    await settleEffects();
+
+    // Pin the view 1:1, then start (but don't finish) a move-tool drag so a
+    // gesture holds the selection overlay.
+    view.zoom = 1;
+    view.panX = 0;
+    view.panY = 0;
+    view.activeTool = 'move';
+    selection.active = true;
+    selection.mask = [{ x: 5, y: 5 }, { x: 6, y: 5 }];
+    setCel('L1', 0, new Uint8Array(16 * 16 * 4));
+    const canvas = getByTestId('draw-canvas') as HTMLCanvasElement;
+    await fireEvent.pointerDown(canvas, { clientX: 5, clientY: 5, buttons: 1, pointerId: 1 });
+    await fireEvent.pointerMove(canvas, { clientX: 8, clientY: 5, buttons: 1, pointerId: 1 });
+
+    mockInvoke.mockClear();
+    doc.selectionEpoch = 10;
+    await settleEffects();
+
+    expect(mockInvoke).not.toHaveBeenCalledWith('get_selection');
   });
 });

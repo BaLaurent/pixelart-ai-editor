@@ -69,6 +69,7 @@ export const CMD_GET_PIXELS = 'get_pixels' as const;
 export const CMD_GET_LAYERS = 'get_layers' as const;
 export const CMD_GET_FRAMES = 'get_frames' as const;
 export const CMD_GET_PALETTE = 'get_palette' as const;
+export const CMD_GET_SELECTION = 'get_selection' as const;
 
 // document lifecycle
 export const CMD_OPEN_DOCUMENT = 'open_document' as const;

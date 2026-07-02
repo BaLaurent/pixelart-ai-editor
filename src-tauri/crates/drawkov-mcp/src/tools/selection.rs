@@ -36,8 +36,12 @@ pub struct CoordParam {
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct SelectRegionParams {
-    /// Target layer index; `None` = active layer.
-    pub layer: Option<usize>,
+    /// Target layer by UUID (from get_layers); the z-index is NOT accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    /// Target layer by name (error if ambiguous).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_name: Option<String>,
     pub from_x: u32,
     pub from_y: u32,
     /// Opposite corner (inclusive).
@@ -47,8 +51,12 @@ pub struct SelectRegionParams {
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct SelectMaskParams {
-    /// Target layer index; `None` = active layer.
-    pub layer: Option<usize>,
+    /// Target layer by UUID (from get_layers); the z-index is NOT accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    /// Target layer by name (error if ambiguous).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_name: Option<String>,
     /// Explicit list of selected canvas pixels (lasso / wand).
     pub pixels: Vec<CoordParam>,
 }
@@ -65,8 +73,12 @@ pub struct MoveSelectionParams {
 pub struct PasteParams {
     /// Paste top-left; `None` = centre of canvas.
     pub at: Option<CoordParam>,
-    /// Target layer index; `None` = active layer.
-    pub layer: Option<usize>,
+    /// Target layer by UUID (from get_layers); the z-index is NOT accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    /// Target layer by name (error if ambiguous).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -98,6 +110,22 @@ fn ok_json<T: serde::Serialize>(v: &T) -> Result<CallToolResult, rmcp::ErrorData
 
 #[tool_router(router = selection_router, vis = "pub(crate)")]
 impl DrawkovMcp {
+    /// Read the active selection (read-only).
+    #[tool(
+        name = "get_selection",
+        description = "Return the active selection — { layer, pixel_count, bounds:[x0,y0,x1,y1] } — or null when nothing is selected. \
+                       Pixel draws are CLIPPED to the active selection, so an unexpected affected:0 usually means a stale selection \
+                       is masking your draw; clear_selection (or re-select) to fix."
+    )]
+    pub async fn get_selection_tool(
+        &self,
+        peer: Peer<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let client_id = DrawkovMcp::client_id(&peer);
+        self.audit_tool(&client_id, "get_selection", serde_json::Value::Null);
+        ok_json(&self.selection.selection())
+    }
+
     /// Define a rectangular selection.
     #[tool(
         name = "select_region",
@@ -116,7 +144,9 @@ impl DrawkovMcp {
             serde_json::to_value(p).unwrap_or_default(),
         );
         let cmd = Command::SelectRegion {
-            layer: p.layer,
+            layer: None,
+            layer_id: p.layer_id.clone(),
+            layer_name: p.layer_name.clone(),
             from: Coord {
                 x: p.from_x,
                 y: p.from_y,
@@ -149,7 +179,7 @@ impl DrawkovMcp {
         self.audit_tool(
             &client_id,
             "select_mask",
-            serde_json::json!({ "layer": p.layer, "count": p.pixels.len() }),
+            serde_json::json!({ "layer_id": p.layer_id, "layer_name": p.layer_name, "count": p.pixels.len() }),
         );
         if p.pixels.is_empty() {
             return Err(rmcp::ErrorData::invalid_params(
@@ -159,7 +189,9 @@ impl DrawkovMcp {
         }
         let pixels = p.pixels.iter().map(|c| Coord { x: c.x, y: c.y }).collect();
         let cmd = Command::SelectMask {
-            layer: p.layer,
+            layer: None,
+            layer_id: p.layer_id.clone(),
+            layer_name: p.layer_name.clone(),
             pixels,
         };
         let receipt = self
@@ -233,7 +265,12 @@ impl DrawkovMcp {
             serde_json::to_value(p).unwrap_or_default(),
         );
         let at = p.at.as_ref().map(|c| Coord { x: c.x, y: c.y });
-        let cmd = Command::Paste { at, layer: p.layer };
+        let cmd = Command::Paste {
+            at,
+            layer: None,
+            layer_id: p.layer_id.clone(),
+            layer_name: p.layer_name.clone(),
+        };
         let receipt = self
             .sink
             .submit(Actor::Ai(client_id), cmd, None)
@@ -352,11 +389,12 @@ mod tests {
         let p: SelectRegionParams =
             serde_json::from_value(json!({"from_x":1,"from_y":2,"to_x":5,"to_y":6})).unwrap();
         assert_eq!((p.from_x, p.from_y, p.to_x, p.to_y), (1, 2, 5, 6));
-        assert!(p.layer.is_none());
-        let p2: SelectRegionParams =
-            serde_json::from_value(json!({"layer":3,"from_x":0,"from_y":0,"to_x":0,"to_y":0}))
-                .unwrap();
-        assert_eq!(p2.layer, Some(3));
+        assert!(p.layer_id.is_none() && p.layer_name.is_none());
+        let p2: SelectRegionParams = serde_json::from_value(
+            json!({"layer_id":"abc","from_x":0,"from_y":0,"to_x":0,"to_y":0}),
+        )
+        .unwrap();
+        assert_eq!(p2.layer_id.as_deref(), Some("abc"));
     }
 
     #[test]
@@ -409,6 +447,8 @@ mod tests {
     fn select_region_command_uses_snake_case_tag() {
         let cmd = Command::SelectRegion {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             from: Coord { x: 0, y: 0 },
             to: Coord { x: 1, y: 1 },
         };

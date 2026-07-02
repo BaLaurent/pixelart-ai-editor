@@ -137,18 +137,24 @@ mod tests {
             commands: vec![
                 Command::DrawPixel {
                     layer: None,
+                    layer_id: None,
+                    layer_name: None,
                     frame: None,
                     at: Coord { x: 0, y: 0 },
                     color: Color::Rgba(255, 0, 0, 255),
                 },
                 Command::DrawPixel {
                     layer: None,
+                    layer_id: None,
+                    layer_name: None,
                     frame: None,
                     at: Coord { x: 0, y: 1 },
                     color: Color::Rgba(255, 0, 0, 255),
                 },
                 Command::DrawPixel {
                     layer: None,
+                    layer_id: None,
+                    layer_name: None,
                     frame: None,
                     at: Coord { x: 1, y: 1 },
                     color: Color::Rgba(255, 0, 0, 255),
@@ -231,6 +237,8 @@ mod tests {
             name: "batch-blue".into(),
             commands: vec![Command::SetPixels {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 pixels: vec![
                     PixelEntry {

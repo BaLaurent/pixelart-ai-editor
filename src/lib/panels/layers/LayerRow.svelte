@@ -20,16 +20,16 @@
     /** Indent level for group children. */
     indent?: number;
     onCommand: (cmd: Command) => void;
-    onVisibilityToggle: (zOrder: number, visible: boolean) => void;
-    onLockToggle: (zOrder: number, locked: boolean) => void;
-    onDragStart: (zOrder: number) => void;
+    onVisibilityToggle: (layerId: string, visible: boolean) => void;
+    onLockToggle: (layerId: string, locked: boolean) => void;
+    onDragStart: (layerId: string) => void;
     onDragOver: (zOrder: number, event: DragEvent) => void;
     onDrop: (targetZOrder: number) => void;
     /** Whether to show merge-down button (false for bottommost layer). */
     canMergeDown?: boolean;
     /** All available layers for group-assign dropdown. */
     groupLayers?: LayerInfo[];
-    onAssignGroup: (layerZOrder: number, groupId: string | null) => void;
+    onAssignGroup: (layerId: string, groupId: string | null) => void;
   }
 
   const {
@@ -63,7 +63,7 @@
     editing = false;
     const trimmed = editName.trim();
     if (trimmed && trimmed !== layer.name) {
-      onCommand(buildRenameLayerCmd(layer.z_order, trimmed));
+      onCommand(buildRenameLayerCmd(layer.id, trimmed));
     }
   }
 
@@ -77,17 +77,17 @@
   }
 
   function handleSelect() {
-    onCommand(buildSetActiveLayerCmd(layer.z_order));
+    onCommand(buildSetActiveLayerCmd(layer.id));
   }
 
   function handleOpacityInput(e: Event) {
     const pct = parseInt((e.target as HTMLInputElement).value, 10);
-    onCommand(buildSetOpacityCmd(layer.z_order, pct));
+    onCommand(buildSetOpacityCmd(layer.id, pct));
   }
 
   function handleBlendModeChange(e: Event) {
     const mode = (e.target as HTMLSelectElement).value as BlendMode;
-    onCommand(buildSetBlendModeCmd(layer.z_order, mode));
+    onCommand(buildSetBlendModeCmd(layer.id, mode));
   }
 
   function handleDragStart(e: DragEvent) {
@@ -95,7 +95,7 @@
       e.dataTransfer.effectAllowed = 'move';
       e.dataTransfer.setData('text/plain', String(layer.z_order));
     }
-    onDragStart(layer.z_order);
+    onDragStart(layer.id);
   }
 
   function handleDragOver(e: DragEvent) {
@@ -117,7 +117,7 @@
 
   function handleGroupAssign(e: Event) {
     const val = (e.target as HTMLSelectElement).value;
-    onAssignGroup(layer.z_order, val === '' ? null : val);
+    onAssignGroup(layer.id, val === '' ? null : val);
   }
 </script>
 
@@ -143,7 +143,7 @@
     class="icon-btn vis-btn"
     class:hidden={!layer.visible}
     aria-label={layer.visible ? 'Hide layer' : 'Show layer'}
-    onclick={() => onVisibilityToggle(layer.z_order, !layer.visible)}
+    onclick={() => onVisibilityToggle(layer.id, !layer.visible)}
     title={layer.visible ? 'Hide layer' : 'Show layer'}
   >
     {layer.visible ? '👁' : '🚫'}
@@ -186,7 +186,7 @@
     class="icon-btn lock-btn"
     class:is-locked={layer.locked}
     aria-label={layer.locked ? 'Unlock layer' : 'Lock layer'}
-    onclick={() => onLockToggle(layer.z_order, !layer.locked)}
+    onclick={() => onLockToggle(layer.id, !layer.locked)}
     title={layer.locked ? 'Locked — click to unlock' : 'Unlocked'}
   >
     {layer.locked ? '🔒' : '🔓'}
@@ -252,7 +252,7 @@
       {#if canMergeDown && !layer.locked}
         <button
           class="action-btn"
-          onclick={() => onCommand(buildMergeLayerCmd(layer.z_order))}
+          onclick={() => onCommand(buildMergeLayerCmd(layer.id))}
           title="Merge down"
         >
           ↓ Merge
@@ -263,7 +263,7 @@
       {#if !layer.locked}
         <button
           class="action-btn danger-btn"
-          onclick={() => onCommand(buildDeleteLayerCmd(layer.z_order))}
+          onclick={() => onCommand(buildDeleteLayerCmd(layer.id))}
           title="Delete layer"
         >
           🗑

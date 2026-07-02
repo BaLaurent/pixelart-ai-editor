@@ -50,6 +50,7 @@ beforeEach(async () => {
   doc.layers = [];
   doc.frames = [];
   doc.revision = 0;
+  doc.selectionEpoch = 0;
 
   // Reset governance state
   governance.pendingConsent = null;
@@ -155,6 +156,19 @@ describe('EVT_DOC_UPDATED', () => {
     await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 42 } });
     expect(selection.active).toBe(true);
     expect(selection.mask).toHaveLength(1);
+  });
+
+  it('sets doc.selectionEpoch from the payload', async () => {
+    await listeners[EVT_DOC_UPDATED]?.({
+      payload: { revision: 5, dirty: { layer: 0, frame: 0, rect: { x: 0, y: 0, w: 0, h: 0 } }, selection_epoch: 7 },
+    });
+    expect(doc.selectionEpoch).toBe(7);
+  });
+
+  it('leaves doc.selectionEpoch unchanged when the payload omits it', async () => {
+    doc.selectionEpoch = 3;
+    await listeners[EVT_DOC_UPDATED]?.({ payload: { revision: 6 } });
+    expect(doc.selectionEpoch).toBe(3);
   });
 });
 
