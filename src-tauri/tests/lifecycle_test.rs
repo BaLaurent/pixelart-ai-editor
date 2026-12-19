@@ -27,6 +27,8 @@ fn recovery_file_survives_simulated_crash() {
     sink.submit(
         Actor::Human,
         Command::DrawPixel {
+            layer_id: None,
+            layer_name: None,
             layer: None,
             frame: None,
             at: Coord { x: 3, y: 4 },
@@ -72,6 +74,8 @@ fn panic_reverts_ai_patches_deterministically() {
     sink.submit(
         Actor::Human,
         Command::DrawPixel {
+            layer_id: None,
+            layer_name: None,
             layer: None,
             frame: None,
             at: Coord { x: 0, y: 0 },
@@ -86,6 +90,8 @@ fn panic_reverts_ai_patches_deterministically() {
     sink.submit(
         Actor::Ai(ai.clone()),
         Command::DrawPixel {
+            layer_id: None,
+            layer_name: None,
             layer: None,
             frame: None,
             at: Coord { x: 8, y: 8 },

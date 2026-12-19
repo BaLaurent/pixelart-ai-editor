@@ -101,18 +101,24 @@ mod tests {
         rec.start();
         rec.push(Command::DrawPixel {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             frame: None,
             at: Coord { x: 0, y: 0 },
             color: Color::Rgba(255, 0, 0, 255),
         });
         rec.push(Command::DrawPixel {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             frame: None,
             at: Coord { x: 1, y: 0 },
             color: Color::Rgba(0, 255, 0, 255),
         });
         rec.push(Command::DrawPixel {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             frame: None,
             at: Coord { x: 2, y: 0 },
             color: Color::Rgba(0, 0, 255, 255),
@@ -187,6 +193,8 @@ mod tests {
         rec.start();
         rec.push(Command::SetPixels {
             layer: Some(2),
+            layer_id: None,
+            layer_name: None,
             frame: None,
             pixels: vec![
                 PixelEntry {
@@ -221,6 +229,8 @@ mod tests {
         rec.start();
         rec.push(Command::DrawPixel {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             frame: None,
             at: Coord { x: 0, y: 0 },
             color: Color::Rgba(1, 2, 3, 4),
@@ -228,6 +238,8 @@ mod tests {
         // Simulate an AI command — same Command enum, same storage.
         rec.push(Command::DrawPixel {
             layer: None,
+            layer_id: None,
+            layer_name: None,
             frame: None,
             at: Coord { x: 1, y: 0 },
             color: Color::Rgba(5, 6, 7, 8),

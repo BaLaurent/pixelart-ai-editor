@@ -15,7 +15,7 @@ function ctx(overrides?: Partial<ToolCtx>): ToolCtx {
   return {
     view: VIEW,
     color: '#ff00ffff',
-    layer: null,
+    layer_id: null,
     brush: { size: 1, dithering: false, pattern: null, invert: false },
     ...overrides,
   };
@@ -43,7 +43,7 @@ describe('LineTool', () => {
       expect(cmds[0].from).toEqual({ x: 1, y: 2 });
       expect(cmds[0].to).toEqual({ x: 5, y: 7 });
       expect(cmds[0].color).toBe('#ff00ffff');
-      expect(cmds[0].layer).toBeNull();
+      expect(cmds[0].layer_id).toBeNull();
     }
   });
 
@@ -89,10 +89,10 @@ describe('LineTool', () => {
   });
 
   it('respects layer from ctx', () => {
-    line.onPointerDown(ptr(0, 0), ctx({ layer: 1 }));
-    const cmds = line.onPointerUp(ptr(5, 5), ctx({ layer: 1 }));
+    line.onPointerDown(ptr(0, 0), ctx({ layer_id: 'L1' }));
+    const cmds = line.onPointerUp(ptr(5, 5), ctx({ layer_id: 'L1' }));
     if (cmds[0].type === 'draw_line') {
-      expect(cmds[0].layer).toBe(1);
+      expect(cmds[0].layer_id).toBe('L1');
     }
   });
 });

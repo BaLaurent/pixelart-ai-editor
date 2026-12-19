@@ -15,7 +15,7 @@ function ctx(): ToolCtx {
   return {
     view: VIEW,
     color: '#ff8800ff',
-    layer: null,
+    layer_id: null,
     brush: { size: 1, dithering: false, pattern: null, invert: false },
   };
 }
@@ -121,13 +121,13 @@ describe('CurveTool', () => {
   });
 
   it('respects layer in emitted command', () => {
-    const c: ToolCtx = { ...ctx(), layer: 4 };
+    const c: ToolCtx = { ...ctx(), layer_id: 'L4' };
     curve.onPointerDown(ptr(0, 0), c);
     curve.onPointerDown(ptr(5, 0), c);
     curve.onPointerDown(ptr(5, 5), c);
     const cmds = curve.onPointerDown(ptr(0, 5), c);
     if (cmds[0].type === 'draw_curve') {
-      expect(cmds[0].layer).toBe(4);
+      expect(cmds[0].layer_id).toBe('L4');
     }
   });
 });

@@ -15,7 +15,7 @@ function ctx(overrides?: Partial<ToolCtx>): ToolCtx {
   return {
     view: VIEW,
     color: '#0000ffff',
-    layer: null,
+    layer_id: null,
     brush: { size: 1, dithering: false, pattern: null, invert: false },
     ...overrides,
   };

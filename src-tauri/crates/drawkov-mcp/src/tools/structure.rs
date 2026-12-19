@@ -5,14 +5,14 @@ use std::path::Path;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use drawkov_model::{Actor, BlendMode, Command, CoreError};
 use drawkov_format_native::import_image_layer_buffer;
-use uuid::Uuid;
+use drawkov_model::{Actor, BlendMode, Command, CoreError};
 use rmcp::{
     handler::server::wrapper::Parameters,
     model::{CallToolResult, Content},
     tool, tool_router, Peer, RoleServer,
 };
+use uuid::Uuid;
 
 use crate::{error::core_to_mcp, server::DrawkovMcp};
 
@@ -32,64 +32,119 @@ pub struct NewLayerParams {
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct DeleteLayerParams {
-    pub layer: usize,
+    /// Target layer by UUID (from get_layers); the z-index is NOT accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    /// Target layer by name (error if ambiguous).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct RenameLayerParams {
-    pub layer: usize,
+    /// Target layer by UUID (from get_layers); the z-index is NOT accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    /// Target layer by name (error if ambiguous).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_name: Option<String>,
     pub name: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ReorderLayerParams {
-    pub layer: usize,
+    /// Target layer by UUID (from get_layers); the z-index is NOT accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    /// Target layer by name (error if ambiguous).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_name: Option<String>,
     pub z_order: i32,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct SetActiveLayerParams {
-    pub layer: usize,
+    /// Target layer by UUID (from get_layers); the z-index is NOT accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    /// Target layer by name (error if ambiguous).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct SetLayerOpacityParams {
-    pub layer: usize,
+    /// Target layer by UUID (from get_layers); the z-index is NOT accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    /// Target layer by name (error if ambiguous).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_name: Option<String>,
     /// Opacity in [0.0, 1.0].
     pub opacity: f32,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct SetBlendModeParams {
-    pub layer: usize,
+    /// Target layer by UUID (from get_layers); the z-index is NOT accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    /// Target layer by name (error if ambiguous).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_name: Option<String>,
     pub blend_mode: BlendMode,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct MergeLayerParams {
-    pub layer: usize,
+    /// Target layer by UUID (from get_layers); the z-index is NOT accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    /// Target layer by name (error if ambiguous).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct SetLayerVisibleParams {
-    pub layer: usize,
+    /// Target layer by UUID (from get_layers); the z-index is NOT accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    /// Target layer by name (error if ambiguous).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_name: Option<String>,
     pub visible: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct SetLayerLockedParams {
-    pub layer: usize,
+    /// Target layer by UUID (from get_layers); the z-index is NOT accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    /// Target layer by name (error if ambiguous).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_name: Option<String>,
     pub locked: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct DuplicateLayerParams {
-    pub layer: usize,
+    /// Target layer by UUID (from get_layers); the z-index is NOT accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    /// Target layer by name (error if ambiguous).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct SetLayerGroupParams {
-    pub layer: usize,
+    /// Target layer by UUID (from get_layers); the z-index is NOT accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    /// Target layer by name (error if ambiguous).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_name: Option<String>,
     /// UUID string of the group parent layer, or null to remove from group.
     pub group_id: Option<String>,
 }
@@ -120,6 +175,9 @@ pub struct GetHistoryParams {
     /// Max entries to return (newest first). Defaults to 20, capped at 100.
     #[serde(default)]
     pub limit: Option<usize>,
+    /// Skip this many newest entries before returning (pagination). Defaults to 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<usize>,
 }
 
 // ─── Helper ──────────────────────────────────────────────────────────────────
@@ -216,7 +274,7 @@ impl DrawkovMcp {
     /// List this AI client's recent undoable commands (newest first).
     #[tool(
         name = "get_history",
-        description = "List your recent undoable commands (newest first): each entry's history_id, label, revision, and affected count. Pass a history_id to undo_command to surgically remove that stroke."
+        description = "List your recent undoable commands (newest first): each entry's history_id, label, revision, and affected count. Use offset to paginate past the newest window (skips offset entries). Pass a history_id to undo_command to surgically remove that stroke."
     )]
     pub async fn get_history_tool(
         &self,
@@ -231,7 +289,10 @@ impl DrawkovMcp {
             serde_json::to_value(p).unwrap_or_default(),
         );
         let limit = p.limit.unwrap_or(20).min(100);
-        let entries = self.history.history(Some(Actor::Ai(client_id)), limit);
+        let offset = p.offset.unwrap_or(0);
+        let entries = self
+            .history
+            .history(Some(Actor::Ai(client_id)), offset, limit);
         ok_json(&entries)
     }
 
@@ -267,7 +328,7 @@ impl DrawkovMcp {
     /// Delete a layer.
     #[tool(
         name = "delete_layer",
-        description = "Delete a layer and all its cels."
+        description = "Delete a layer and all its cels. Target the layer by layer_id (UUID from get_layers) or layer_name; the z-index is not accepted; management ops require an explicit target."
     )]
     pub async fn delete_layer_tool(
         &self,
@@ -281,7 +342,11 @@ impl DrawkovMcp {
             "delete_layer",
             serde_json::to_value(p).unwrap_or_default(),
         );
-        let cmd = Command::DeleteLayer { layer: p.layer };
+        let cmd = Command::DeleteLayer {
+            layer: None,
+            layer_id: p.layer_id.clone(),
+            layer_name: p.layer_name.clone(),
+        };
         let receipt = self
             .sink
             .submit(Actor::Ai(client_id), cmd, None)
@@ -291,7 +356,10 @@ impl DrawkovMcp {
     }
 
     /// Rename a layer.
-    #[tool(name = "rename_layer", description = "Rename a layer.")]
+    #[tool(
+        name = "rename_layer",
+        description = "Rename a layer. Target the layer by layer_id (UUID from get_layers) or layer_name; the z-index is not accepted; management ops require an explicit target."
+    )]
     pub async fn rename_layer_tool(
         &self,
         params: Parameters<RenameLayerParams>,
@@ -305,7 +373,9 @@ impl DrawkovMcp {
             serde_json::to_value(p).unwrap_or_default(),
         );
         let cmd = Command::RenameLayer {
-            layer: p.layer,
+            layer: None,
+            layer_id: p.layer_id.clone(),
+            layer_name: p.layer_name.clone(),
             name: p.name.clone(),
         };
         let receipt = self
@@ -317,7 +387,10 @@ impl DrawkovMcp {
     }
 
     /// Change a layer's z-order.
-    #[tool(name = "reorder_layer", description = "Change a layer's z-order.")]
+    #[tool(
+        name = "reorder_layer",
+        description = "Change a layer's z-order (z_order = destination position). Target the layer by layer_id (UUID from get_layers) or layer_name; the z-index is not accepted as a target; management ops require an explicit target."
+    )]
     pub async fn reorder_layer_tool(
         &self,
         params: Parameters<ReorderLayerParams>,
@@ -331,7 +404,9 @@ impl DrawkovMcp {
             serde_json::to_value(p).unwrap_or_default(),
         );
         let cmd = Command::ReorderLayer {
-            layer: p.layer,
+            layer: None,
+            layer_id: p.layer_id.clone(),
+            layer_name: p.layer_name.clone(),
             z_order: p.z_order,
         };
         let receipt = self
@@ -343,7 +418,10 @@ impl DrawkovMcp {
     }
 
     /// Set the active layer index.
-    #[tool(name = "set_active_layer", description = "Set the active layer index.")]
+    #[tool(
+        name = "set_active_layer",
+        description = "Set the active layer. Target the layer by layer_id (UUID from get_layers) or layer_name; the z-index is not accepted; management ops require an explicit target."
+    )]
     pub async fn set_active_layer_tool(
         &self,
         params: Parameters<SetActiveLayerParams>,
@@ -356,7 +434,11 @@ impl DrawkovMcp {
             "set_active_layer",
             serde_json::to_value(p).unwrap_or_default(),
         );
-        let cmd = Command::SetActiveLayer { layer: p.layer };
+        let cmd = Command::SetActiveLayer {
+            layer: None,
+            layer_id: p.layer_id.clone(),
+            layer_name: p.layer_name.clone(),
+        };
         let receipt = self
             .sink
             .submit(Actor::Ai(client_id), cmd, None)
@@ -367,7 +449,7 @@ impl DrawkovMcp {
     /// Set layer opacity [0.0, 1.0].
     #[tool(
         name = "set_layer_opacity",
-        description = "Set layer opacity [0.0, 1.0]."
+        description = "Set layer opacity [0.0, 1.0]. Target the layer by layer_id (UUID from get_layers) or layer_name; the z-index is not accepted; management ops require an explicit target."
     )]
     pub async fn set_layer_opacity_tool(
         &self,
@@ -382,7 +464,9 @@ impl DrawkovMcp {
             serde_json::to_value(p).unwrap_or_default(),
         );
         let cmd = Command::SetLayerOpacity {
-            layer: p.layer,
+            layer: None,
+            layer_id: p.layer_id.clone(),
+            layer_name: p.layer_name.clone(),
             opacity: p.opacity,
         };
         let receipt = self
@@ -394,7 +478,10 @@ impl DrawkovMcp {
     }
 
     /// Set a layer's blend mode.
-    #[tool(name = "set_blend_mode", description = "Set a layer's blend mode.")]
+    #[tool(
+        name = "set_blend_mode",
+        description = "Set a layer's blend mode. Target the layer by layer_id (UUID from get_layers) or layer_name; the z-index is not accepted; management ops require an explicit target."
+    )]
     pub async fn set_blend_mode_tool(
         &self,
         params: Parameters<SetBlendModeParams>,
@@ -408,7 +495,9 @@ impl DrawkovMcp {
             serde_json::to_value(p).unwrap_or_default(),
         );
         let cmd = Command::SetBlendMode {
-            layer: p.layer,
+            layer: None,
+            layer_id: p.layer_id.clone(),
+            layer_name: p.layer_name.clone(),
             blend_mode: p.blend_mode,
         };
         let receipt = self
@@ -422,7 +511,7 @@ impl DrawkovMcp {
     /// Merge a layer down into the layer below.
     #[tool(
         name = "merge_layer",
-        description = "Merge a layer down into the layer below."
+        description = "Merge a layer down into the layer below. Target the layer by layer_id (UUID from get_layers) or layer_name; the z-index is not accepted; management ops require an explicit target."
     )]
     pub async fn merge_layer_tool(
         &self,
@@ -436,7 +525,11 @@ impl DrawkovMcp {
             "merge_layer",
             serde_json::to_value(p).unwrap_or_default(),
         );
-        let cmd = Command::MergeLayer { layer: p.layer };
+        let cmd = Command::MergeLayer {
+            layer: None,
+            layer_id: p.layer_id.clone(),
+            layer_name: p.layer_name.clone(),
+        };
         let receipt = self
             .sink
             .submit(Actor::Ai(client_id), cmd, None)
@@ -446,7 +539,10 @@ impl DrawkovMcp {
     }
 
     /// Show or hide a layer.
-    #[tool(name = "set_layer_visible", description = "Show or hide a layer.")]
+    #[tool(
+        name = "set_layer_visible",
+        description = "Show or hide a layer. Target the layer by layer_id (UUID from get_layers) or layer_name; the z-index is not accepted; management ops require an explicit target."
+    )]
     pub async fn set_layer_visible_tool(
         &self,
         params: Parameters<SetLayerVisibleParams>,
@@ -460,7 +556,9 @@ impl DrawkovMcp {
             serde_json::to_value(p).unwrap_or_default(),
         );
         let cmd = Command::SetLayerVisible {
-            layer: p.layer,
+            layer: None,
+            layer_id: p.layer_id.clone(),
+            layer_name: p.layer_name.clone(),
             visible: p.visible,
         };
         let receipt = self
@@ -472,7 +570,10 @@ impl DrawkovMcp {
     }
 
     /// Lock or unlock a layer.
-    #[tool(name = "set_layer_locked", description = "Lock or unlock a layer.")]
+    #[tool(
+        name = "set_layer_locked",
+        description = "Lock or unlock a layer. Target the layer by layer_id (UUID from get_layers) or layer_name; the z-index is not accepted; management ops require an explicit target."
+    )]
     pub async fn set_layer_locked_tool(
         &self,
         params: Parameters<SetLayerLockedParams>,
@@ -486,7 +587,9 @@ impl DrawkovMcp {
             serde_json::to_value(p).unwrap_or_default(),
         );
         let cmd = Command::SetLayerLocked {
-            layer: p.layer,
+            layer: None,
+            layer_id: p.layer_id.clone(),
+            layer_name: p.layer_name.clone(),
             locked: p.locked,
         };
         let receipt = self
@@ -498,7 +601,10 @@ impl DrawkovMcp {
     }
 
     /// Duplicate a layer.
-    #[tool(name = "duplicate_layer", description = "Duplicate a layer.")]
+    #[tool(
+        name = "duplicate_layer",
+        description = "Duplicate a layer. Target the layer by layer_id (UUID from get_layers) or layer_name; the z-index is not accepted; management ops require an explicit target."
+    )]
     pub async fn duplicate_layer_tool(
         &self,
         params: Parameters<DuplicateLayerParams>,
@@ -511,7 +617,11 @@ impl DrawkovMcp {
             "duplicate_layer",
             serde_json::to_value(p).unwrap_or_default(),
         );
-        let cmd = Command::DuplicateLayer { layer: p.layer };
+        let cmd = Command::DuplicateLayer {
+            layer: None,
+            layer_id: p.layer_id.clone(),
+            layer_name: p.layer_name.clone(),
+        };
         let receipt = self
             .sink
             .submit(Actor::Ai(client_id), cmd, None)
@@ -523,7 +633,7 @@ impl DrawkovMcp {
     /// Assign a layer to a group (UUID) or remove from group (null).
     #[tool(
         name = "set_layer_group",
-        description = "Assign a layer to a group (UUID) or remove from group (null)."
+        description = "Assign a layer to a group (UUID) or remove from group (null). Target the layer by layer_id (UUID from get_layers) or layer_name; the z-index is not accepted; management ops require an explicit target."
     )]
     pub async fn set_layer_group_tool(
         &self,
@@ -538,7 +648,9 @@ impl DrawkovMcp {
             serde_json::to_value(p).unwrap_or_default(),
         );
         let cmd = Command::SetLayerGroup {
-            layer: p.layer,
+            layer: None,
+            layer_id: p.layer_id.clone(),
+            layer_name: p.layer_name.clone(),
             group_id: p.group_id.clone(),
         };
         let receipt = self
@@ -693,7 +805,9 @@ mod tests {
         sink.submit(
             Actor::Ai("t".into()),
             Command::SetLayerLocked {
-                layer: 2,
+                layer: None,
+                layer_id: Some("layer-uuid".into()),
+                layer_name: None,
                 locked: true,
             },
             None,
@@ -701,9 +815,11 @@ mod tests {
         .unwrap();
         match sink.commands().into_iter().next().unwrap() {
             Command::SetLayerLocked {
-                layer: 2,
+                layer: None,
+                layer_id: Some(id),
                 locked: true,
-            } => {}
+                ..
+            } => assert_eq!(id, "layer-uuid"),
             other => panic!("wrong: {other:?}"),
         }
     }
@@ -762,9 +878,11 @@ mod tests {
     fn get_history_params_deserialize() {
         let p: super::GetHistoryParams = serde_json::from_value(serde_json::json!({})).unwrap();
         assert!(p.limit.is_none());
+        assert!(p.offset.is_none());
         let p2: super::GetHistoryParams =
-            serde_json::from_value(serde_json::json!({ "limit": 5 })).unwrap();
+            serde_json::from_value(serde_json::json!({ "limit": 5, "offset": 10 })).unwrap();
         assert_eq!(p2.limit, Some(5));
+        assert_eq!(p2.offset, Some(10));
     }
 
     #[test]

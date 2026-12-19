@@ -81,6 +81,8 @@ mod tests {
             commands: vec![
                 Command::DrawPixel {
                     layer: None,
+                    layer_id: None,
+                    layer_name: None,
                     frame: None,
                     at: Coord { x: 3, y: 7 },
                     color: Color::Rgba(10, 20, 30, 255),
@@ -88,6 +90,8 @@ mod tests {
                 Command::Undo,
                 Command::SetPixels {
                     layer: Some(1),
+                    layer_id: None,
+                    layer_name: None,
                     frame: None,
                     pixels: vec![PixelEntry {
                         at: Coord { x: 0, y: 0 },
@@ -172,6 +176,8 @@ mod tests {
             name: "colors".into(),
             commands: vec![Command::DrawPixel {
                 layer: None,
+                layer_id: None,
+                layer_name: None,
                 frame: None,
                 at: Coord { x: 0, y: 0 },
                 color: Color::Rgba(0xDE, 0xAD, 0xBE, 0xEF),

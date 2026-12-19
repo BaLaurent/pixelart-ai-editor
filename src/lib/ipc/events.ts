@@ -33,6 +33,8 @@ import {
 export interface DocUpdatedPayload {
   revision: number;
   dirty?: { layer: number; frame: number; rect: { x: number; y: number; w: number; h: number } };
+  /** Monotonic backend selection epoch; advances only when a command changed the selection. */
+  selection_epoch?: number;
 }
 
 export interface TimelineUpdatedPayload {
@@ -52,8 +54,9 @@ type Unlisten = () => void;
 export async function registerEventListeners(): Promise<Unlisten> {
   const unlisteners = await Promise.all([
     listen<DocUpdatedPayload>(EVT_DOC_UPDATED, async (event) => {
-      const { revision, dirty } = event.payload;
+      const { revision, dirty, selection_epoch } = event.payload;
       doc.revision = revision;
+      if (selection_epoch !== undefined) doc.selectionEpoch = selection_epoch;
 
       if (dirty) {
         // Selection / clipboard edits report a zero-size rect: no cel data

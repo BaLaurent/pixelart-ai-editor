@@ -31,6 +31,9 @@ struct CelDirtyPayload {
 struct DocUpdatedPayload {
     revision: u64,
     dirty: Option<CelDirtyPayload>,
+    /// Monotonic selection counter (max across the coalesced batch); the UI pulls
+    /// the full selection mask only when this advances past its last-seen value.
+    selection_epoch: u64,
 }
 
 /// Spawn the update-watcher task on the Tokio runtime.
@@ -49,6 +52,7 @@ pub fn spawn_update_watcher(
                     // Coalesce all notifications that arrived in the same batch.
                     let mut revision = first.revision;
                     let mut dirty = first.dirty;
+                    let mut selection_epoch = first.selection_epoch;
 
                     while let Ok(n) = receiver.try_recv() {
                         // Keep the highest revision.
@@ -57,6 +61,10 @@ pub fn spawn_update_watcher(
                         }
                         // Merge dirty rects: None means whole-canvas.
                         dirty = merge_dirty(dirty, n.dirty);
+                        // Keep the highest selection epoch.
+                        if n.selection_epoch > selection_epoch {
+                            selection_epoch = n.selection_epoch;
+                        }
                     }
 
                     let payload = DocUpdatedPayload {
@@ -71,6 +79,7 @@ pub fn spawn_update_watcher(
                                 h: d.rect.3,
                             },
                         }),
+                        selection_epoch,
                     };
                     let _ = app.emit(EVT_DOC_UPDATED, payload);
 

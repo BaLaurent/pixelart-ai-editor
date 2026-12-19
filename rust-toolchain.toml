@@ -1,0 +1,6 @@
+# Pinned toolchain so `cargo fmt`/`clippy` are deterministic across local + CI.
+# Bump in lockstep with the version referenced in .github/workflows/ci.yml,
+# then re-run `cargo fmt --all` once with the new version.
+[toolchain]
+channel = "1.95.0"
+components = ["clippy", "rustfmt"]

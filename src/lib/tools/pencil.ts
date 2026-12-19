@@ -51,7 +51,7 @@ export class PencilTool implements ToolHandler {
     this.#stroke.clear();
     this.#lastCoord = null;
     if (pixels.length === 0) return [];
-    return [{ type: 'set_pixels', layer: ctx.layer ?? null, pixels }];
+    return [{ type: 'set_pixels', layer_id: ctx.layer_id ?? null, layer_name: null, pixels }];
   }
 
   getStrokePreview(): { pixels: Coord[] } | null {

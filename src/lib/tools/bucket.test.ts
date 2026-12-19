@@ -15,7 +15,7 @@ function ctx(overrides?: Partial<ToolCtx>): ToolCtx {
   return {
     view: VIEW,
     color: '#aabbccdd',
-    layer: null,
+    layer_id: null,
     brush: { size: 1, dithering: false, pattern: null, invert: false },
     ...overrides,
   };
@@ -31,14 +31,14 @@ describe('BucketTool', () => {
     if (cmds[0].type === 'fill_bucket') {
       expect(cmds[0].at).toEqual({ x: 2, y: 3 });
       expect(cmds[0].color).toBe('#aabbccdd');
-      expect(cmds[0].layer).toBeNull();
+      expect(cmds[0].layer_id).toBeNull();
     }
   });
 
   it('respects layer', () => {
-    const cmds = bucket.onPointerDown({ clientX: 0, clientY: 0, buttons: 1 }, ctx({ layer: 5 }));
+    const cmds = bucket.onPointerDown({ clientX: 0, clientY: 0, buttons: 1 }, ctx({ layer_id: 'L5' }));
     if (cmds[0].type === 'fill_bucket') {
-      expect(cmds[0].layer).toBe(5);
+      expect(cmds[0].layer_id).toBe('L5');
     }
   });
 

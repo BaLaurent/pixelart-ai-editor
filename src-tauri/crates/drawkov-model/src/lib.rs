@@ -27,7 +27,7 @@ pub mod settings;
 // Primary re-exports for ergonomic crate-level usage.
 pub use api::{
     CommandSink, DocInfo, DocRead, FrameInfo, HistoryRead, HistorySummary, LayerInfo, PaletteInfo,
-    Receipt, TagInfo,
+    Receipt, SelectionInfo, SelectionMask, SelectionRead, TagInfo,
 };
 pub use audit::{AuditEntry, AuditKind, AuditSink};
 pub use capability::requires_rw;

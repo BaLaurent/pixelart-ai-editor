@@ -63,12 +63,68 @@ pub fn validate_layer_unlocked(layer_idx: usize, doc: &Document) -> Result<&Laye
 
 // ─── Layer resolution ─────────────────────────────────────────────────────
 
-/// Resolve an optional layer index to a concrete index.
+/// Resolve a layer reference to a concrete positional index into `doc.layers`,
+/// atomically (called inside the op, under the applier lock).
 ///
-/// `None` means "use the document's active layer".
-#[inline]
-pub fn resolve_layer(layer: Option<usize>, doc: &Document) -> usize {
-    layer.unwrap_or(doc.active_layer)
+/// Precedence: `layer_id` > `layer_name` > (only when `allow_active`) active layer.
+/// The z-order index (`layer`) is **never** a live target: a command carrying only
+/// `layer` (legacy persisted macro) is rejected.
+///
+/// - `layer_id = Some(s)`: parse as UUID (`InvalidParams` if malformed); find the
+///   layer whose `id` matches (`NotFound` if absent).
+/// - `layer_name = Some(n)`: match by `name`; 0 matches → `NotFound`,
+///   ≥2 → `InvalidParams("ambiguous layer name …, use layer_id")`, 1 → its index.
+/// - `layer = Some(_)` with both id/name `None`: `InvalidParams` (index addressing removed).
+/// - all `None`: `allow_active` → active layer, else `InvalidParams("layer_id or layer_name required")`.
+///
+/// `allow_active = true` for draw/selection ops (`None` = active, historical contract);
+/// `false` for layer-management ops (delete/clear/merge/… — anti-footgun).
+pub fn resolve_layer_ref(
+    layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
+    allow_active: bool,
+    doc: &Document,
+) -> Result<usize, CoreError> {
+    if let Some(id_str) = layer_id {
+        let uuid = uuid::Uuid::parse_str(id_str)
+            .map_err(|_| CoreError::InvalidParams(format!("malformed layer_id '{id_str}'")))?;
+        return doc
+            .layers
+            .iter()
+            .position(|l| l.id == uuid)
+            .ok_or_else(|| CoreError::NotFound(format!("layer_id '{id_str}'")));
+    }
+    if let Some(name) = layer_name {
+        let mut matches = doc
+            .layers
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.name == name)
+            .map(|(i, _)| i);
+        let first = matches.next();
+        return match (first, matches.next()) {
+            (None, _) => Err(CoreError::NotFound(format!("layer name '{name}'"))),
+            (Some(_), Some(_)) => Err(CoreError::InvalidParams(format!(
+                "ambiguous layer name '{name}', use layer_id"
+            ))),
+            (Some(i), None) => Ok(i),
+        };
+    }
+    if layer.is_some() {
+        return Err(CoreError::InvalidParams(
+            "layer index addressing removed; use layer_id".to_string(),
+        ));
+    }
+    if allow_active {
+        let active = doc.active_layer;
+        validate_layer_exists(active, doc)?;
+        Ok(active)
+    } else {
+        Err(CoreError::InvalidParams(
+            "layer_id or layer_name required".to_string(),
+        ))
+    }
 }
 
 // ─── Tests ─────────────────────────────────────────────────────────────────
@@ -157,9 +213,74 @@ mod tests {
     }
 
     #[test]
-    fn resolve_layer_active() {
+    fn resolve_layer_ref_active_and_index_rejected() {
         let doc = tiny_doc(false);
-        assert_eq!(resolve_layer(None, &doc), 0);
-        assert_eq!(resolve_layer(Some(5), &doc), 5);
+        // No target + allow_active → active layer (0).
+        assert_eq!(resolve_layer_ref(None, None, None, true, &doc).unwrap(), 0);
+        // Bare index is no longer a live target: rejected.
+        assert!(matches!(
+            resolve_layer_ref(Some(5), None, None, true, &doc),
+            Err(CoreError::InvalidParams(_))
+        ));
+        // Resolve by UUID.
+        let id = doc.layers[0].id.to_string();
+        assert_eq!(
+            resolve_layer_ref(None, Some(&id), None, false, &doc).unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn resolve_layer_ref_by_name_and_ambiguity() {
+        let mut doc = tiny_doc(false);
+        // Add a second layer sharing the same name as the first ("L").
+        let dup = Layer {
+            id: Uuid::new_v4(),
+            z_order: 1,
+            name: "L".into(),
+            opacity: 1.0,
+            blend_mode: BlendMode::Normal,
+            visible: true,
+            locked: false,
+            group_id: None,
+        };
+        doc.layers.push(dup);
+        // Two layers named "L" → ambiguous.
+        assert!(matches!(
+            resolve_layer_ref(None, None, Some("L"), false, &doc),
+            Err(CoreError::InvalidParams(_))
+        ));
+        // Rename the second so the name is unique again → resolves to index 1.
+        doc.layers[1].name = "Top".into();
+        assert_eq!(
+            resolve_layer_ref(None, None, Some("Top"), false, &doc).unwrap(),
+            1
+        );
+        // A name that matches nothing → NotFound.
+        assert!(matches!(
+            resolve_layer_ref(None, None, Some("nope"), false, &doc),
+            Err(CoreError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn resolve_layer_ref_malformed_uuid_and_no_target() {
+        let doc = tiny_doc(false);
+        // Non-UUID layer_id → InvalidParams (not NotFound).
+        assert!(matches!(
+            resolve_layer_ref(None, Some("not-a-uuid"), None, true, &doc),
+            Err(CoreError::InvalidParams(_))
+        ));
+        // Valid-but-unknown UUID → NotFound.
+        let ghost = Uuid::new_v4().to_string();
+        assert!(matches!(
+            resolve_layer_ref(None, Some(&ghost), None, true, &doc),
+            Err(CoreError::NotFound(_))
+        ));
+        // Management op (allow_active = false) with no target → InvalidParams (anti-wipe).
+        assert!(matches!(
+            resolve_layer_ref(None, None, None, false, &doc),
+            Err(CoreError::InvalidParams(_))
+        ));
     }
 }

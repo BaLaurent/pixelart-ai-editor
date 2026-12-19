@@ -334,7 +334,10 @@ mod tests {
             colors: vec![],
         };
         let (_, _, n) = apply_set_palette(&mut doc, new_pal).unwrap();
-        assert_eq!(n, 1, "apply_set_palette must report 1 structural unit affected");
+        assert_eq!(
+            n, 1,
+            "apply_set_palette must report 1 structural unit affected"
+        );
     }
 
     // TC-PAL-09: apply_set_color_index returns affected == 1.
@@ -342,7 +345,9 @@ mod tests {
     fn set_color_index_affected_count() {
         let mut doc = make_rgba_doc();
         let (_, _, n) = apply_set_color_index(&mut doc, 0, Color::Rgba(10, 20, 30, 255)).unwrap();
-        assert_eq!(n, 1, "apply_set_color_index must report 1 structural unit affected");
+        assert_eq!(
+            n, 1,
+            "apply_set_color_index must report 1 structural unit affected"
+        );
     }
-
 }

@@ -300,14 +300,17 @@ pub(crate) fn write_raw_pixels_on_layer(
 /// Apply `DrawPixel` and return `(patch_inverse, patch_direct, affected_count)`.
 ///
 /// The caller (applier) increments the revision and pushes the history entry.
+#[allow(clippy::too_many_arguments)]
 pub fn apply_draw_pixel_raw(
     doc: &mut Document,
     layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
     frame: usize,
     at: Coord,
     color: Color,
 ) -> Result<(PixelPatch, PixelPatch, u64), CoreError> {
-    let layer_idx = validate::resolve_layer(layer, doc);
+    let layer_idx = validate::resolve_layer_ref(layer, layer_id, layer_name, true, doc)?;
     validate::validate_coord(at.x, at.y, doc)?;
     validate::validate_color_for_mode(color, doc.color_mode)?;
     validate::validate_layer_unlocked(layer_idx, doc)?;
@@ -340,9 +343,12 @@ pub fn apply_draw_pixel_raw(
 /// clipped; the remaining in-bounds entries are written atomically.  A bad
 /// color for any kept entry is a hard `InvalidParams` error.  `affected`
 /// equals the number of in-bounds entries actually written.
+#[allow(clippy::too_many_arguments)]
 pub fn apply_set_pixels_raw(
     doc: &mut Document,
     layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
     frame: usize,
     pixels: Vec<PixelEntry>,
 ) -> Result<(PixelPatch, PixelPatch, u64), CoreError> {
@@ -354,7 +360,7 @@ pub fn apply_set_pixels_raw(
         )));
     }
 
-    let layer_idx = validate::resolve_layer(layer, doc);
+    let layer_idx = validate::resolve_layer_ref(layer, layer_id, layer_name, true, doc)?;
     let frame_idx = frame;
     let mode = doc.color_mode; // captured before the mutable borrow in step 5
 
@@ -374,8 +380,20 @@ pub fn apply_set_pixels_raw(
     }
 
     if kept.is_empty() {
-        let empty = PixelPatch { layer_idx, frame_idx, pixels: vec![] };
-        return Ok((empty.clone(), PixelPatch { layer_idx, frame_idx, pixels: vec![] }, 0));
+        let empty = PixelPatch {
+            layer_idx,
+            frame_idx,
+            pixels: vec![],
+        };
+        return Ok((
+            empty.clone(),
+            PixelPatch {
+                layer_idx,
+                frame_idx,
+                pixels: vec![],
+            },
+            0,
+        ));
     }
 
     // ── 5. Capture inverse patch (old values for kept entries) ────────────
@@ -414,13 +432,16 @@ pub fn apply_set_pixels_raw(
 // ─── Erase ────────────────────────────────────────────────────────────────
 
 /// Apply `Erase` (set one pixel to transparent) and return patches.
+#[allow(clippy::too_many_arguments)]
 pub fn apply_erase_raw(
     doc: &mut Document,
     layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
     frame: usize,
     at: Coord,
 ) -> Result<(PixelPatch, PixelPatch, u64), CoreError> {
-    let layer_idx = validate::resolve_layer(layer, doc);
+    let layer_idx = validate::resolve_layer_ref(layer, layer_id, layer_name, true, doc)?;
     validate::validate_coord(at.x, at.y, doc)?;
     validate::validate_layer_unlocked(layer_idx, doc)?;
 
@@ -452,9 +473,12 @@ pub fn apply_erase_raw(
 /// restored by undo.
 pub fn apply_clear_layer_raw(
     doc: &mut Document,
-    layer: usize,
+    layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
     frame: usize,
 ) -> Result<(PixelPatch, PixelPatch, u64), CoreError> {
+    let layer = validate::resolve_layer_ref(layer, layer_id, layer_name, false, doc)?;
     validate::validate_layer_unlocked(layer, doc)?;
 
     let frame_idx = frame;
@@ -731,6 +755,8 @@ mod tests {
         let err = apply_draw_pixel_raw(
             &mut doc,
             None,
+            None,
+            None,
             0,
             Coord { x: 4, y: 0 },
             Color::Rgba(255, 0, 0, 255),
@@ -744,6 +770,8 @@ mod tests {
         let mut doc = make_locked_doc();
         let err = apply_draw_pixel_raw(
             &mut doc,
+            None,
+            None,
             None,
             0,
             Coord { x: 0, y: 0 },
@@ -766,7 +794,8 @@ mod tests {
                 color: Color::Rgba(0, 255, 0, 255),
             }, // OOB — silently clipped
         ];
-        let (_, _, affected) = apply_set_pixels_raw(&mut doc, None, 0, entries).unwrap();
+        let (_, _, affected) =
+            apply_set_pixels_raw(&mut doc, None, None, None, 0, entries).unwrap();
         // Only the in-bounds entry is written.
         assert_eq!(affected, 1, "affected must equal in-bounds count");
         assert!(
@@ -781,21 +810,43 @@ mod tests {
         let mut doc = make_rgba_doc(4, 4);
         let entries = vec![
             // in-bounds
-            PixelEntry { at: Coord { x: 0, y: 0 }, color: Color::Rgba(1, 2, 3, 255) },
-            PixelEntry { at: Coord { x: 3, y: 3 }, color: Color::Rgba(4, 5, 6, 255) },
+            PixelEntry {
+                at: Coord { x: 0, y: 0 },
+                color: Color::Rgba(1, 2, 3, 255),
+            },
+            PixelEntry {
+                at: Coord { x: 3, y: 3 },
+                color: Color::Rgba(4, 5, 6, 255),
+            },
             // OOB: x == width (edge, exclusive)
-            PixelEntry { at: Coord { x: 4, y: 0 }, color: Color::Rgba(7, 8, 9, 255) },
+            PixelEntry {
+                at: Coord { x: 4, y: 0 },
+                color: Color::Rgba(7, 8, 9, 255),
+            },
             // OOB: y == height (edge, exclusive)
-            PixelEntry { at: Coord { x: 0, y: 4 }, color: Color::Rgba(10, 11, 12, 255) },
+            PixelEntry {
+                at: Coord { x: 0, y: 4 },
+                color: Color::Rgba(10, 11, 12, 255),
+            },
             // OOB: far outside
-            PixelEntry { at: Coord { x: 100, y: 100 }, color: Color::Rgba(0, 0, 0, 255) },
+            PixelEntry {
+                at: Coord { x: 100, y: 100 },
+                color: Color::Rgba(0, 0, 0, 255),
+            },
         ];
-        let (_, _, affected) = apply_set_pixels_raw(&mut doc, None, 0, entries).unwrap();
+        let (_, _, affected) =
+            apply_set_pixels_raw(&mut doc, None, None, None, 0, entries).unwrap();
         // 2 in-bounds, 3 clipped.
         assert_eq!(affected, 2, "exactly 2 in-bounds entries should be written");
         // Verify pixels were actually written.
-        assert!(doc.cels[0].buffer.get(0, 0).is_some(), "(0,0) must be written");
-        assert!(doc.cels[0].buffer.get(3, 3).is_some(), "(3,3) must be written");
+        assert!(
+            doc.cels[0].buffer.get(0, 0).is_some(),
+            "(0,0) must be written"
+        );
+        assert!(
+            doc.cels[0].buffer.get(3, 3).is_some(),
+            "(3,3) must be written"
+        );
     }
 
     // TC-PIX-RECT: get_cel_pixels_rect_from_doc matches the window of the full cel.
@@ -805,11 +856,22 @@ mod tests {
         apply_set_pixels_raw(
             &mut doc,
             None,
+            None,
+            None,
             0,
             vec![
-                PixelEntry { at: Coord { x: 2, y: 3 }, color: Color::Rgba(10, 20, 30, 255) },
-                PixelEntry { at: Coord { x: 4, y: 5 }, color: Color::Rgba(40, 50, 60, 255) },
-                PixelEntry { at: Coord { x: 3, y: 4 }, color: Color::Rgba(70, 80, 90, 255) },
+                PixelEntry {
+                    at: Coord { x: 2, y: 3 },
+                    color: Color::Rgba(10, 20, 30, 255),
+                },
+                PixelEntry {
+                    at: Coord { x: 4, y: 5 },
+                    color: Color::Rgba(40, 50, 60, 255),
+                },
+                PixelEntry {
+                    at: Coord { x: 3, y: 4 },
+                    color: Color::Rgba(70, 80, 90, 255),
+                },
             ],
         )
         .unwrap();
@@ -845,7 +907,7 @@ mod tests {
                 color: Color::Rgba(0, 0, 0, 255),
             })
             .collect();
-        let err = apply_set_pixels_raw(&mut doc, None, 0, entries);
+        let err = apply_set_pixels_raw(&mut doc, None, None, None, 0, entries);
         assert!(matches!(err, Err(CoreError::InvalidParams(_))));
     }
 
@@ -857,6 +919,8 @@ mod tests {
         apply_draw_pixel_raw(
             &mut doc,
             None,
+            None,
+            None,
             0,
             Coord { x: 2, y: 2 },
             Color::Rgba(100, 0, 0, 255),
@@ -864,7 +928,7 @@ mod tests {
         .unwrap();
         assert_eq!(doc.cels[0].buffer.get(2, 2), Some([100, 0, 0, 255]));
         // Erase it.
-        apply_erase_raw(&mut doc, None, 0, Coord { x: 2, y: 2 }).unwrap();
+        apply_erase_raw(&mut doc, None, None, None, 0, Coord { x: 2, y: 2 }).unwrap();
         assert_eq!(doc.cels[0].buffer.get(2, 2), None);
     }
 
@@ -872,7 +936,7 @@ mod tests {
     #[test]
     fn erase_locked_layer() {
         let mut doc = make_locked_doc();
-        let err = apply_erase_raw(&mut doc, None, 0, Coord { x: 0, y: 0 });
+        let err = apply_erase_raw(&mut doc, None, None, None, 0, Coord { x: 0, y: 0 });
         assert!(matches!(err, Err(CoreError::LockedLayer)));
     }
 
@@ -884,6 +948,8 @@ mod tests {
         apply_draw_pixel_raw(
             &mut doc,
             None,
+            None,
+            None,
             0,
             Coord { x: 0, y: 0 },
             Color::Rgba(1, 2, 3, 255),
@@ -892,13 +958,17 @@ mod tests {
         apply_draw_pixel_raw(
             &mut doc,
             None,
+            None,
+            None,
             0,
             Coord { x: 1, y: 1 },
             Color::Rgba(4, 5, 6, 255),
         )
         .unwrap();
         // Clear.
-        let (inv, _dir, affected) = apply_clear_layer_raw(&mut doc, 0, 0).unwrap();
+        let id = doc.layers[0].id.to_string();
+        let (inv, _dir, affected) =
+            apply_clear_layer_raw(&mut doc, None, Some(&id), None, 0).unwrap();
         assert_eq!(affected, 2);
         assert_eq!(doc.cels[0].buffer.get(0, 0), None);
         assert_eq!(doc.cels[0].buffer.get(1, 1), None);
@@ -914,7 +984,8 @@ mod tests {
     #[test]
     fn clear_locked_layer() {
         let mut doc = make_locked_doc();
-        let err = apply_clear_layer_raw(&mut doc, 0, 0);
+        let id = doc.layers[0].id.to_string();
+        let err = apply_clear_layer_raw(&mut doc, None, Some(&id), None, 0);
         assert!(matches!(err, Err(CoreError::LockedLayer)));
     }
 
@@ -924,6 +995,8 @@ mod tests {
         let mut doc = make_rgba_doc(4, 4);
         apply_draw_pixel_raw(
             &mut doc,
+            None,
+            None,
             None,
             0,
             Coord { x: 1, y: 1 },
@@ -955,7 +1028,7 @@ mod tests {
             color: Color::Rgba(0, 0, 0, 255),
         }];
         assert!(matches!(
-            apply_set_pixels_raw(&mut doc, None, 0, entries),
+            apply_set_pixels_raw(&mut doc, None, None, None, 0, entries),
             Err(CoreError::LockedLayer)
         ));
     }
@@ -966,6 +1039,8 @@ mod tests {
         let mut doc = make_rgba_doc(4, 4);
         let (inv, dir, affected) = apply_draw_pixel_raw(
             &mut doc,
+            None,
+            None,
             None,
             0,
             Coord { x: 2, y: 3 },
@@ -1005,6 +1080,8 @@ mod tests {
         // Write to frame 1 (non-active).
         apply_draw_pixel_raw(
             &mut doc,
+            None,
+            None,
             None,
             1, // target frame 1
             Coord { x: 0, y: 0 },
@@ -1049,6 +1126,8 @@ mod tests {
         // Write red pixel to frame 0 (active).
         apply_draw_pixel_raw(
             &mut doc,
+            None,
+            None,
             None,
             0,
             Coord { x: 0, y: 0 },
@@ -1107,7 +1186,11 @@ mod tests {
 
         // Build a 2-frame, 1-layer RGBA doc (frame 0 = active, frame 1 = link target).
         let mut doc = make_rgba_doc(4, 4);
-        let frame1 = Frame { id: Uuid::new_v4(), index: 1, duration_ms: 100 };
+        let frame1 = Frame {
+            id: Uuid::new_v4(),
+            index: 1,
+            duration_ms: 100,
+        };
         let frame1_id = frame1.id;
         let layer_id = doc.layers[0].id;
         doc.frames.push(frame1);
@@ -1130,6 +1213,8 @@ mod tests {
         // Write a distinctive pixel into frame 0 at (1, 1).
         apply_draw_pixel_raw(
             &mut doc,
+            None,
+            None,
             None,
             0,
             Coord { x: 1, y: 1 },

@@ -36,7 +36,7 @@ export class LineTool implements ToolHandler {
     if (!from) return [];
     const to = mapPointerToCoord(ev.clientX, ev.clientY, ctx.view);
     if (!to) return [];
-    return [{ type: 'draw_line', layer: ctx.layer ?? null, from, to, color: ctx.color }];
+    return [{ type: 'draw_line', layer_id: ctx.layer_id ?? null, layer_name: null, from, to, color: ctx.color }];
   }
 
   getPreview(): ShapePreview | null {

@@ -55,7 +55,8 @@ export class EllipseTool implements ToolHandler {
     const { center, rx, ry } = toEllipseParams(from, to);
     return [{
       type: 'draw_ellipse',
-      layer: ctx.layer ?? null,
+      layer_id: ctx.layer_id ?? null,
+      layer_name: null,
       center,
       rx,
       ry,

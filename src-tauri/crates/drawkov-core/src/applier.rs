@@ -21,8 +21,8 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use drawkov_model::{
-    Actor, BlendMode, Cel, ColorMode, Command, CoreError, Document, Frame, Layer, Palette,
-    PixelBuffer, Receipt, Revision,
+    Actor, BlendMode, Cel, ColorMode, Command, Coord, CoreError, Document, Frame, Layer, Palette,
+    PixelBuffer, Receipt, Revision, SelectionInfo, SelectionMask,
 };
 use parking_lot::RwLock;
 use uuid::Uuid;
@@ -30,7 +30,7 @@ use uuid::Uuid;
 use crate::history::{HistoryEntry, HistoryStack, Patch, PixelPatch};
 use crate::ops::{anim, layers, palette, pixels, selection, shapes};
 use crate::queue::{CelDirty, Envelope, UpdateNotification};
-use crate::state::EditorState;
+use crate::state::{EditorState, SelectionRegion};
 
 // ─── Public entry point ───────────────────────────────────────────────────
 
@@ -58,6 +58,9 @@ fn run_applier(
 ) {
     let mut history = HistoryStack::new(history_limit);
     let mut editor = EditorState::default();
+    // Monotonic; bumped whenever a command changed the active selection so the UI
+    // can detect a stale mirror and pull the full mask only when it actually moved.
+    let mut selection_epoch: u64 = 0;
 
     for envelope in rx {
         match envelope {
@@ -68,6 +71,7 @@ fn run_applier(
                     Command::Undo | Command::Redo | Command::UndoEntry { .. }
                 );
                 let cel_neutral = is_cel_neutral(&env.cmd);
+                let affects_sel = affects_selection(&env.cmd);
                 let result = {
                     let mut guard = doc.write();
                     apply_command_inner(
@@ -94,9 +98,13 @@ fn run_applier(
                     } else {
                         history.last_entry().and_then(patch_dirty)
                     };
+                    if affects_sel {
+                        selection_epoch += 1;
+                    }
                     let _ = update_tx.send(UpdateNotification {
                         revision: receipt.revision,
                         dirty,
+                        selection_epoch,
                     });
                 }
                 let _ = env.reply.send(result);
@@ -111,12 +119,24 @@ fn run_applier(
 
             Envelope::QueryHistory {
                 actor,
+                offset,
                 limit,
                 reply,
             } => {
                 // History is owned by this loop — no document lock needed.
-                let summaries = history.summaries(actor.as_ref(), limit);
+                let summaries = history.summaries(actor.as_ref(), offset, limit);
                 let _ = reply.send(summaries);
+            }
+
+            Envelope::QuerySelection { reply } => {
+                // Selection lives in this loop's editor state — no document lock.
+                let info = editor.selection.as_ref().and_then(selection_info);
+                let _ = reply.send(info);
+            }
+
+            Envelope::QuerySelectionMask { reply } => {
+                let mask = editor.selection.as_ref().and_then(selection_mask);
+                let _ = reply.send(mask);
             }
         }
     }
@@ -132,6 +152,50 @@ fn is_cel_neutral(cmd: &Command) -> bool {
             | Command::ClearSelection
             | Command::Copy
     )
+}
+
+/// Returns `true` for commands that may change the active selection, so the UI
+/// should reconcile its selection mirror. Excludes `Copy` (reads the selection
+/// but never mutates it). `NewDocument` clears it; undo/redo can restore it.
+fn affects_selection(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::SelectRegion { .. }
+            | Command::SelectMask { .. }
+            | Command::ClearSelection
+            | Command::MoveSelection { .. }
+            | Command::TransformSelection { .. }
+            | Command::ScaleSelection { .. }
+            | Command::Paste { .. }
+            | Command::DeleteSelection
+            | Command::NewDocument { .. }
+            | Command::Undo
+            | Command::Redo
+            | Command::UndoEntry { .. }
+    )
+}
+
+/// Build a [`SelectionInfo`] snapshot from the live selection, or `None` when it
+/// is empty (an empty selection is equivalent to no selection for clipping).
+fn selection_info(sel: &SelectionRegion) -> Option<SelectionInfo> {
+    let (x0, y0, x1, y1) = sel.bounds()?;
+    Some(SelectionInfo {
+        layer: sel.layer_idx,
+        pixel_count: sel.pixels.len() as u64,
+        bounds: [x0, y0, x1, y1],
+    })
+}
+
+/// Build a full [`SelectionMask`] from the live selection, or `None` when it is
+/// empty. Carries every selected pixel for exact FE-overlay reconciliation.
+fn selection_mask(sel: &SelectionRegion) -> Option<SelectionMask> {
+    if sel.is_empty() {
+        return None;
+    }
+    Some(SelectionMask {
+        layer: sel.layer_idx,
+        pixels: sel.pixels.iter().map(|&(x, y)| Coord { x, y }).collect(),
+    })
 }
 
 /// Derive a cel-scoped dirty hint from a freshly-committed history entry.
@@ -179,7 +243,10 @@ fn check_revision(expected: Option<Revision>, revision: &Arc<AtomicU64>) -> Resu
 
 /// Returns `true` if the command is mutating (requires the revision check).
 fn is_mutating(cmd: &Command) -> bool {
-    !matches!(cmd, Command::Undo | Command::Redo | Command::UndoEntry { .. })
+    !matches!(
+        cmd,
+        Command::Undo | Command::Redo | Command::UndoEntry { .. }
+    )
 }
 
 // ─── Command dispatch ─────────────────────────────────────────────────────
@@ -221,37 +288,80 @@ fn apply_command_inner(
         // ── Pixel ops ───────────────────────────────────────────────────────
         Command::DrawPixel {
             layer,
+            layer_id,
+            layer_name,
             frame,
             at,
             color,
         } => {
             let f = frame.unwrap_or(doc.active_frame);
-            let (inv, dir, _) = pixels::apply_draw_pixel_raw(doc, layer, f, at, color)?;
+            let (inv, dir, _) = pixels::apply_draw_pixel_raw(
+                doc,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+                f,
+                at,
+                color,
+            )?;
             let (inv, dir, n) =
                 constrain_to_selection(doc, editor, Patch::Pixel(inv), Patch::Pixel(dir));
             Ok(commit(revision, history, actor, inv, dir, n))
         }
         Command::SetPixels {
             layer,
+            layer_id,
+            layer_name,
             frame,
             pixels: px,
         } => {
             let f = frame.unwrap_or(doc.active_frame);
-            let (inv, dir, _) = pixels::apply_set_pixels_raw(doc, layer, f, px)?;
+            let (inv, dir, _) = pixels::apply_set_pixels_raw(
+                doc,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+                f,
+                px,
+            )?;
             let (inv, dir, n) =
                 constrain_to_selection(doc, editor, Patch::Pixel(inv), Patch::Pixel(dir));
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::Erase { layer, frame, at } => {
+        Command::Erase {
+            layer,
+            layer_id,
+            layer_name,
+            frame,
+            at,
+        } => {
             let f = frame.unwrap_or(doc.active_frame);
-            let (inv, dir, _) = pixels::apply_erase_raw(doc, layer, f, at)?;
+            let (inv, dir, _) = pixels::apply_erase_raw(
+                doc,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+                f,
+                at,
+            )?;
             let (inv, dir, n) =
                 constrain_to_selection(doc, editor, Patch::Pixel(inv), Patch::Pixel(dir));
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::ClearLayer { layer, frame } => {
+        Command::ClearLayer {
+            layer,
+            layer_id,
+            layer_name,
+            frame,
+        } => {
             let f = frame.unwrap_or(doc.active_frame);
-            let (inv, dir, n) = pixels::apply_clear_layer_raw(doc, layer, f)?;
+            let (inv, dir, n) = pixels::apply_clear_layer_raw(
+                doc,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+                f,
+            )?;
             Ok(commit(
                 revision,
                 history,
@@ -270,18 +380,31 @@ fn apply_command_inner(
         // ── Draw shapes (F-02 / F-03) ────────────────────────────────────────
         Command::DrawLine {
             layer,
+            layer_id,
+            layer_name,
             frame,
             from,
             to,
             color,
         } => {
             let f = frame.unwrap_or(doc.active_frame);
-            let (inv, dir, _) = shapes::apply_draw_line_raw(doc, layer, f, from, to, color)?;
+            let (inv, dir, _) = shapes::apply_draw_line_raw(
+                doc,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+                f,
+                from,
+                to,
+                color,
+            )?;
             let (inv, dir, n) = constrain_to_selection(doc, editor, inv, dir);
             Ok(commit(revision, history, actor, inv, dir, n))
         }
         Command::DrawRect {
             layer,
+            layer_id,
+            layer_name,
             frame,
             from,
             to,
@@ -289,13 +412,24 @@ fn apply_command_inner(
             filled,
         } => {
             let f = frame.unwrap_or(doc.active_frame);
-            let (inv, dir, _) =
-                shapes::apply_draw_rect_raw(doc, layer, f, from, to, color, filled)?;
+            let (inv, dir, _) = shapes::apply_draw_rect_raw(
+                doc,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+                f,
+                from,
+                to,
+                color,
+                filled,
+            )?;
             let (inv, dir, n) = constrain_to_selection(doc, editor, inv, dir);
             Ok(commit(revision, history, actor, inv, dir, n))
         }
         Command::DrawEllipse {
             layer,
+            layer_id,
+            layer_name,
             frame,
             center,
             rx,
@@ -304,37 +438,81 @@ fn apply_command_inner(
             filled,
         } => {
             let f = frame.unwrap_or(doc.active_frame);
-            let (inv, dir, _) =
-                shapes::apply_draw_ellipse_raw(doc, layer, f, center, rx, ry, color, filled)?;
+            let (inv, dir, _) = shapes::apply_draw_ellipse_raw(
+                doc,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+                f,
+                center,
+                rx,
+                ry,
+                color,
+                filled,
+            )?;
             let (inv, dir, n) = constrain_to_selection(doc, editor, inv, dir);
             Ok(commit(revision, history, actor, inv, dir, n))
         }
         Command::DrawCurve {
             layer,
+            layer_id,
+            layer_name,
             frame,
             points,
             color,
         } => {
             let f = frame.unwrap_or(doc.active_frame);
-            let (inv, dir, _) = shapes::apply_draw_curve_raw(doc, layer, f, points, color)?;
+            let (inv, dir, _) = shapes::apply_draw_curve_raw(
+                doc,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+                f,
+                points,
+                color,
+            )?;
             let (inv, dir, n) = constrain_to_selection(doc, editor, inv, dir);
             Ok(commit(revision, history, actor, inv, dir, n))
         }
         Command::FillBucket {
             layer,
+            layer_id,
+            layer_name,
             frame,
             at,
             color,
         } => {
             let f = frame.unwrap_or(doc.active_frame);
-            let (inv, dir, _) = shapes::apply_fill_bucket_raw(doc, layer, f, at, color)?;
+            let (inv, dir, _) = shapes::apply_fill_bucket_raw(
+                doc,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+                f,
+                at,
+                color,
+            )?;
             let (inv, dir, n) = constrain_to_selection(doc, editor, inv, dir);
             Ok(commit(revision, history, actor, inv, dir, n))
         }
 
         // ── Selection (F-04) ─────────────────────────────────────────────────
-        Command::SelectRegion { layer, from, to } => {
-            let (inv, dir, n) = selection::apply_select_region(doc, editor, layer, from, to)?;
+        Command::SelectRegion {
+            layer,
+            layer_id,
+            layer_name,
+            from,
+            to,
+        } => {
+            let (inv, dir, n) = selection::apply_select_region(
+                doc,
+                editor,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+                from,
+                to,
+            )?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
         Command::MoveSelection { dx, dy } => {
@@ -345,16 +523,40 @@ fn apply_command_inner(
             let (inv, dir, n) = selection::apply_copy(doc, editor)?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::Paste { at, layer } => {
-            let (inv, dir, n) = selection::apply_paste(doc, editor, at, layer)?;
+        Command::Paste {
+            at,
+            layer,
+            layer_id,
+            layer_name,
+        } => {
+            let (inv, dir, n) = selection::apply_paste(
+                doc,
+                editor,
+                at,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+            )?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
         Command::DeleteSelection => {
             let (inv, dir, n) = selection::apply_delete_selection(doc, editor)?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::SelectMask { layer, pixels: px } => {
-            let (inv, dir, n) = selection::apply_select_mask(doc, editor, layer, px)?;
+        Command::SelectMask {
+            layer,
+            layer_id,
+            layer_name,
+            pixels: px,
+        } => {
+            let (inv, dir, n) = selection::apply_select_mask(
+                doc,
+                editor,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+                px,
+            )?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
         Command::ClearSelection => {
@@ -365,8 +567,13 @@ fn apply_command_inner(
             let (inv, dir, n) = selection::apply_transform_selection(doc, editor, op)?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::ScaleSelection { origin, width, height } => {
-            let (inv, dir, n) = selection::apply_scale_selection(doc, editor, origin, width, height)?;
+        Command::ScaleSelection {
+            origin,
+            width,
+            height,
+        } => {
+            let (inv, dir, n) =
+                selection::apply_scale_selection(doc, editor, origin, width, height)?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
 
@@ -375,48 +582,153 @@ fn apply_command_inner(
             let (inv, dir, n) = layers::apply_new_layer(doc, name, above)?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::DeleteLayer { layer } => {
-            let (inv, dir, n) = layers::apply_delete_layer(doc, layer)?;
+        Command::DeleteLayer {
+            layer,
+            layer_id,
+            layer_name,
+        } => {
+            let (inv, dir, n) =
+                layers::apply_delete_layer(doc, layer, layer_id.as_deref(), layer_name.as_deref())?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::RenameLayer { layer, name } => {
-            let (inv, dir, n) = layers::apply_rename_layer(doc, layer, name)?;
+        Command::RenameLayer {
+            layer,
+            layer_id,
+            layer_name,
+            name,
+        } => {
+            let (inv, dir, n) = layers::apply_rename_layer(
+                doc,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+                name,
+            )?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::ReorderLayer { layer, z_order } => {
-            let (inv, dir, n) = layers::apply_reorder_layer(doc, layer, z_order)?;
+        Command::ReorderLayer {
+            layer,
+            layer_id,
+            layer_name,
+            z_order,
+        } => {
+            let (inv, dir, n) = layers::apply_reorder_layer(
+                doc,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+                z_order,
+            )?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::SetActiveLayer { layer } => {
-            let (inv, dir, n) = layers::apply_set_active_layer(doc, layer)?;
+        Command::SetActiveLayer {
+            layer,
+            layer_id,
+            layer_name,
+        } => {
+            let (inv, dir, n) = layers::apply_set_active_layer(
+                doc,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+            )?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::SetLayerOpacity { layer, opacity } => {
-            let (inv, dir, n) = layers::apply_set_layer_opacity(doc, layer, opacity)?;
+        Command::SetLayerOpacity {
+            layer,
+            layer_id,
+            layer_name,
+            opacity,
+        } => {
+            let (inv, dir, n) = layers::apply_set_layer_opacity(
+                doc,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+                opacity,
+            )?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::SetBlendMode { layer, blend_mode } => {
-            let (inv, dir, n) = layers::apply_set_blend_mode(doc, layer, blend_mode)?;
+        Command::SetBlendMode {
+            layer,
+            layer_id,
+            layer_name,
+            blend_mode,
+        } => {
+            let (inv, dir, n) = layers::apply_set_blend_mode(
+                doc,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+                blend_mode,
+            )?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::MergeLayer { layer } => {
-            let (inv, dir, n) = layers::apply_merge_layer(doc, layer)?;
+        Command::MergeLayer {
+            layer,
+            layer_id,
+            layer_name,
+        } => {
+            let (inv, dir, n) =
+                layers::apply_merge_layer(doc, layer, layer_id.as_deref(), layer_name.as_deref())?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::SetLayerVisible { layer, visible } => {
-            let (inv, dir, n) = layers::apply_set_layer_visible(doc, layer, visible)?;
+        Command::SetLayerVisible {
+            layer,
+            layer_id,
+            layer_name,
+            visible,
+        } => {
+            let (inv, dir, n) = layers::apply_set_layer_visible(
+                doc,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+                visible,
+            )?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::SetLayerLocked { layer, locked } => {
-            let (inv, dir, n) = layers::apply_set_layer_locked(doc, layer, locked)?;
+        Command::SetLayerLocked {
+            layer,
+            layer_id,
+            layer_name,
+            locked,
+        } => {
+            let (inv, dir, n) = layers::apply_set_layer_locked(
+                doc,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+                locked,
+            )?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::DuplicateLayer { layer } => {
-            let (inv, dir, n) = layers::apply_duplicate_layer(doc, layer)?;
+        Command::DuplicateLayer {
+            layer,
+            layer_id,
+            layer_name,
+        } => {
+            let (inv, dir, n) = layers::apply_duplicate_layer(
+                doc,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+            )?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
-        Command::SetLayerGroup { layer, group_id } => {
-            let (inv, dir, n) = layers::apply_set_layer_group(doc, layer, group_id)?;
+        Command::SetLayerGroup {
+            layer,
+            layer_id,
+            layer_name,
+            group_id,
+        } => {
+            let (inv, dir, n) = layers::apply_set_layer_group(
+                doc,
+                layer,
+                layer_id.as_deref(),
+                layer_name.as_deref(),
+                group_id,
+            )?;
             Ok(commit(revision, history, actor, inv, dir, n))
         }
         Command::ImportLayer {
@@ -780,6 +1092,68 @@ mod tests {
     use super::*;
     use crate::history::HistoryStack;
     use crate::state::{EditorState, SelectionRegion};
+    use drawkov_model::Color;
+
+    // selection_info: a non-empty selection yields layer / pixel_count / bbox.
+    #[test]
+    fn selection_info_reports_bounds_and_count() {
+        let sel = SelectionRegion::from_rect(2, (1, 1), (3, 4), 8, 8);
+        let info = selection_info(&sel).expect("non-empty selection -> Some");
+        assert_eq!(info.layer, 2);
+        assert_eq!(info.pixel_count, 3 * 4); // x:1..=3 (3) * y:1..=4 (4)
+        assert_eq!(info.bounds, [1, 1, 3, 4]);
+    }
+
+    // selection_info: an empty selection (all pixels clipped out) reads as None,
+    // matching "no selection" — an empty selection never masks a draw.
+    #[test]
+    fn selection_info_empty_is_none() {
+        // A rect entirely outside an 8x8 canvas clips to zero pixels.
+        let sel = SelectionRegion::from_rect(0, (20, 20), (25, 25), 8, 8);
+        assert!(sel.is_empty());
+        assert!(selection_info(&sel).is_none());
+    }
+
+    // affects_selection: selection/structural commands flag a reconcile; pure
+    // pixel draws and Copy (reads selection, never mutates) do not.
+    #[test]
+    fn affects_selection_whitelist() {
+        let coord = Coord { x: 0, y: 0 };
+        assert!(affects_selection(&Command::SelectRegion {
+            layer: None,
+            layer_id: None,
+            layer_name: None,
+            from: coord,
+            to: coord,
+        }));
+        assert!(affects_selection(&Command::ClearSelection));
+        assert!(affects_selection(&Command::MoveSelection { dx: 1, dy: 0 }));
+        assert!(affects_selection(&Command::DeleteSelection));
+        assert!(affects_selection(&Command::Undo));
+        assert!(affects_selection(&Command::Redo));
+        assert!(affects_selection(&Command::NewDocument {
+            width: 8,
+            height: 8,
+            mode: ColorMode::Rgba,
+            palette: None,
+        }));
+
+        assert!(!affects_selection(&Command::Copy));
+        assert!(!affects_selection(&Command::DrawPixel {
+            layer: None,
+            layer_id: None,
+            layer_name: None,
+            frame: None,
+            at: coord,
+            color: Color::Rgba(0, 0, 0, 255),
+        }));
+        assert!(!affects_selection(&Command::ClearLayer {
+            layer: Some(0),
+            layer_id: None,
+            layer_name: None,
+            frame: None,
+        }));
+    }
 
     /// Regression test for: new_document leaves a stale selection in EditorState.
     ///

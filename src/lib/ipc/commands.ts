@@ -14,6 +14,7 @@ import type {
   LayerInfo,
   FrameInfo,
   PaletteInfo,
+  SelectionMask,
   ColorMode,
   Mode,
 } from '$lib/contract';
@@ -23,6 +24,7 @@ import {
   CMD_GET_LAYERS,
   CMD_GET_FRAMES,
   CMD_GET_PALETTE,
+  CMD_GET_SELECTION,
   CMD_OPEN_DOCUMENT,
   CMD_SAVE_DOCUMENT,
   CMD_SAVE_DOCUMENT_AS,
@@ -171,6 +173,10 @@ export function getFrames(): Promise<FrameInfo[]> {
 
 export function getPalette(): Promise<PaletteInfo> {
   return invoke<PaletteInfo>(CMD_GET_PALETTE);
+}
+
+export function getSelection(): Promise<SelectionMask | null> {
+  return invoke<SelectionMask | null>(CMD_GET_SELECTION);
 }
 
 // ---------------------------------------------------------------------------

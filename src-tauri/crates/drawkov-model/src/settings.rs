@@ -143,7 +143,10 @@ mod tests {
         let json = serde_json::to_string(&s).unwrap();
         let s2: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(s, s2);
-        assert_eq!(s2.keybindings.get("tool.eraser").map(String::as_str), Some("X"));
+        assert_eq!(
+            s2.keybindings.get("tool.eraser").map(String::as_str),
+            Some("X")
+        );
     }
 
     #[test]

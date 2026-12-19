@@ -21,7 +21,7 @@ use crate::history::{MetaPatch, Patch, PixelPatch};
 use crate::ops::pixels::{get_cel_buffer_linked, read_pixel_at_linked};
 use crate::state::{ClipboardBuffer, EditorState, SelectionRegion};
 use crate::validate;
-use drawkov_model::{CoreError, Coord, Document, PixelBuffer, TransformOp};
+use drawkov_model::{Coord, CoreError, Document, PixelBuffer, TransformOp};
 use std::collections::BTreeSet;
 
 // ─── SelectRegion ──────────────────────────────────────────────────────────
@@ -31,11 +31,12 @@ pub fn apply_select_region(
     doc: &Document,
     editor: &mut EditorState,
     layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
     from: drawkov_model::Coord,
     to: drawkov_model::Coord,
 ) -> Result<(Patch, Patch, u64), CoreError> {
-    let layer_idx = validate::resolve_layer(layer, doc);
-    validate::validate_layer_exists(layer_idx, doc)?;
+    let layer_idx = validate::resolve_layer_ref(layer, layer_id, layer_name, true, doc)?;
 
     let new_sel = SelectionRegion::from_rect(
         layer_idx,
@@ -54,10 +55,11 @@ pub fn apply_select_mask(
     doc: &Document,
     editor: &mut EditorState,
     layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
     pixels: Vec<drawkov_model::Coord>,
 ) -> Result<(Patch, Patch, u64), CoreError> {
-    let layer_idx = validate::resolve_layer(layer, doc);
-    validate::validate_layer_exists(layer_idx, doc)?;
+    let layer_idx = validate::resolve_layer_ref(layer, layer_id, layer_name, true, doc)?;
 
     let new_sel = SelectionRegion::from_pixels(
         layer_idx,
@@ -96,7 +98,10 @@ pub fn apply_clear_selection(
 /// Translate the current selection by `(dx, dy)` pixels.
 ///
 /// Pixels at source positions are erased; they are written at destination
-/// positions (clipped to canvas bounds). The selection mask moves too.
+/// positions (clipped to canvas bounds). The moved selection hugs the
+/// translated content — transparent cells of a rectangular selection are
+/// dropped — so a selection dragged over another element is not re-absorbed
+/// into the mask on the next move.
 pub fn apply_move_selection(
     doc: &mut Document,
     editor: &mut EditorState,
@@ -126,12 +131,17 @@ pub fn apply_move_selection(
     let mut dest_writes: Vec<(u32, u32, [u8; 4])> = Vec::new();
     let mut new_pixels: BTreeSet<(u32, u32)> = BTreeSet::new();
     for &(sx, sy, raw) in &lifted {
+        // Only the lifted CONTENT (non-transparent cells) translates into the
+        // moved selection. Transparent cells of a rectangular selection are
+        // dropped so the mask hugs its content instead of re-absorbing whatever
+        // pixels the rectangle later sweeps over on a subsequent move.
+        if raw == [0u8; 4] {
+            continue;
+        }
         let dx2 = sx as i64 + dx as i64;
         let dy2 = sy as i64 + dy as i64;
         if dx2 >= 0 && dy2 >= 0 && (dx2 as u32) < w && (dy2 as u32) < h {
-            if raw != [0u8; 4] {
-                dest_writes.push((dx2 as u32, dy2 as u32, raw));
-            }
+            dest_writes.push((dx2 as u32, dy2 as u32, raw));
             new_pixels.insert((dx2 as u32, dy2 as u32));
         }
     }
@@ -273,8 +283,7 @@ pub fn apply_transform_selection(
         dir_pixels.push((sx, sy, [0u8; 4]));
         inv_pixels.push((sx, sy, old_src));
     }
-    for (&(dx2, dy2, new_color), &(_, _, old_dst)) in
-        dest_writes.iter().zip(old_dest_values.iter())
+    for (&(dx2, dy2, new_color), &(_, _, old_dst)) in dest_writes.iter().zip(old_dest_values.iter())
     {
         dir_pixels.push((dx2, dy2, new_color));
         inv_pixels.push((dx2, dy2, old_dst));
@@ -403,8 +412,7 @@ pub fn apply_scale_selection(
         dir_pixels.push((sx, sy, [0u8; 4]));
         inv_pixels.push((sx, sy, old_src));
     }
-    for (&(dx2, dy2, new_color), &(_, _, old_dst)) in
-        dest_writes.iter().zip(old_dest_values.iter())
+    for (&(dx2, dy2, new_color), &(_, _, old_dst)) in dest_writes.iter().zip(old_dest_values.iter())
     {
         dir_pixels.push((dx2, dy2, new_color));
         inv_pixels.push((dx2, dy2, old_dst));
@@ -489,6 +497,8 @@ pub fn apply_paste(
     editor: &mut EditorState,
     at: Option<drawkov_model::Coord>,
     layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
 ) -> Result<(Patch, Patch, u64), CoreError> {
     let old_sel = editor.selection.clone();
 
@@ -503,7 +513,7 @@ pub fn apply_paste(
         ));
     }
 
-    let layer_idx = validate::resolve_layer(layer, doc);
+    let layer_idx = validate::resolve_layer_ref(layer, layer_id, layer_name, true, doc)?;
     validate::validate_layer_unlocked(layer_idx, doc)?;
     let frame_idx = doc.active_frame;
     let (w, h) = (doc.width, doc.height);
@@ -544,7 +554,10 @@ pub fn apply_paste(
 
     // The pasted region becomes the new active selection.
     let pasted: BTreeSet<(u32, u32)> = writes.iter().map(|&(x, y, _)| (x, y)).collect();
-    let new_sel = SelectionRegion { layer_idx, pixels: pasted };
+    let new_sel = SelectionRegion {
+        layer_idx,
+        pixels: pasted,
+    };
     editor.selection = Some(new_sel.clone());
 
     let affected = writes.len() as u64;
@@ -680,6 +693,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 1, y: 1 },
             Coord { x: 3, y: 3 },
         )
@@ -696,6 +711,8 @@ mod tests {
         let (inv, _, _) = apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 0, y: 0 },
             Coord { x: 2, y: 2 },
@@ -717,6 +734,8 @@ mod tests {
         apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 2, y: 2 },
             Coord { x: 2, y: 2 },
@@ -746,6 +765,8 @@ mod tests {
         apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 3, y: 3 },
             Coord { x: 3, y: 3 },
@@ -784,6 +805,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             vec![
                 Coord { x: 1, y: 1 },
                 Coord { x: 2, y: 1 },
@@ -807,6 +830,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 0, y: 0 },
             Coord { x: 2, y: 2 },
         )
@@ -823,7 +848,15 @@ mod tests {
         let mut editor = EditorState::default();
         paint(&mut doc, 1, 1, 10, 20, 30);
         paint(&mut doc, 2, 2, 40, 50, 60); // inside bbox but NOT in the mask
-        apply_select_mask(&doc, &mut editor, None, vec![Coord { x: 1, y: 1 }]).unwrap();
+        apply_select_mask(
+            &doc,
+            &mut editor,
+            None,
+            None,
+            None,
+            vec![Coord { x: 1, y: 1 }],
+        )
+        .unwrap();
         apply_copy(&doc, &mut editor).unwrap();
         let clip = editor.clipboard.as_ref().unwrap();
         assert_eq!((clip.width, clip.height), (1, 1));
@@ -839,6 +872,8 @@ mod tests {
         apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 0, y: 0 },
             Coord { x: 2, y: 2 },
@@ -874,13 +909,23 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 0, y: 0 },
             Coord { x: 0, y: 0 },
         )
         .unwrap();
         apply_copy(&doc, &mut editor).unwrap();
         // Paste at (5,5).
-        apply_paste(&mut doc, &mut editor, Some(Coord { x: 5, y: 5 }), None).unwrap();
+        apply_paste(
+            &mut doc,
+            &mut editor,
+            Some(Coord { x: 5, y: 5 }),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(doc.cels[0].buffer.get(5, 5), Some([5, 6, 7, 255]));
     }
 
@@ -890,7 +935,7 @@ mod tests {
         let mut doc = make_rgba_doc(8, 8);
         let mut editor = EditorState::default();
         assert!(matches!(
-            apply_paste(&mut doc, &mut editor, None, None),
+            apply_paste(&mut doc, &mut editor, None, None, None, None),
             Err(CoreError::InvalidParams(_))
         ));
     }
@@ -904,6 +949,8 @@ mod tests {
         apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 1, y: 1 },
             Coord { x: 3, y: 3 },
@@ -936,6 +983,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 2, y: 2 },
             Coord { x: 2, y: 2 },
         )
@@ -956,6 +1005,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 1, y: 1 },
             Coord { x: 3, y: 1 },
         )
@@ -963,7 +1014,11 @@ mod tests {
         // FlipH: (1,1)→(3,1), (2,1)→(2,1), (3,1)→(1,1).
         apply_transform_selection(&mut doc, &mut editor, TransformOp::FlipH).unwrap();
         // Source pixel moved from (1,1) to (3,1).
-        assert_eq!(doc.cels[0].buffer.get(3, 1), Some([255, 0, 0, 255]), "dest written");
+        assert_eq!(
+            doc.cels[0].buffer.get(3, 1),
+            Some([255, 0, 0, 255]),
+            "dest written"
+        );
         // (1,1) cleared (held transparent from original (3,1)).
         assert_eq!(doc.cels[0].buffer.get(1, 1), None, "source cleared");
         // Selection bounds unchanged (symmetric flip).
@@ -984,6 +1039,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 1, y: 1 },
             Coord { x: 2, y: 1 },
         )
@@ -993,7 +1050,11 @@ mod tests {
         // (2,1) erased.
         assert_eq!(doc.cels[0].buffer.get(2, 1), None, "source erased");
         // (1,2) written with color from (2,1).
-        assert_eq!(doc.cels[0].buffer.get(1, 2), Some([40, 50, 60, 255]), "rotated dest");
+        assert_eq!(
+            doc.cels[0].buffer.get(1, 2),
+            Some([40, 50, 60, 255]),
+            "rotated dest"
+        );
         // New selection bbox is 1 wide, 2 tall.
         let sel = editor.selection.as_ref().unwrap();
         assert_eq!(sel.bounds(), Some((1, 1, 1, 2)));
@@ -1008,6 +1069,8 @@ mod tests {
         apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 1, y: 1 },
             Coord { x: 3, y: 1 },
@@ -1049,6 +1112,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 2, y: 2 },
             Coord { x: 2, y: 2 },
         )
@@ -1074,6 +1139,8 @@ mod tests {
         apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 2, y: 2 },
             Coord { x: 2, y: 2 },
@@ -1105,6 +1172,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 0, y: 0 },
             Coord { x: 0, y: 0 },
         )
@@ -1125,6 +1194,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 1, y: 1 },
             Coord { x: 3, y: 3 },
         )
@@ -1140,6 +1211,8 @@ mod tests {
         let (_, _, n) = apply_select_mask(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             vec![
                 Coord { x: 0, y: 0 },
@@ -1160,6 +1233,8 @@ mod tests {
         apply_select_region(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             Coord { x: 0, y: 0 },
             Coord { x: 1, y: 1 },
@@ -1184,6 +1259,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 1, y: 1 },
             Coord { x: 2, y: 1 },
         )
@@ -1193,7 +1270,15 @@ mod tests {
         apply_clear_selection(&doc, &mut editor).unwrap();
         assert!(editor.selection.is_none());
         // Paste at (4, 4).
-        apply_paste(&mut doc, &mut editor, Some(Coord { x: 4, y: 4 }), None).unwrap();
+        apply_paste(
+            &mut doc,
+            &mut editor,
+            Some(Coord { x: 4, y: 4 }),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         // Selection must contain exactly the two pasted pixels.
         let sel = editor.selection.as_ref().expect("paste must set selection");
         assert!(sel.contains(4, 4), "pasted pixel (4,4) must be selected");
@@ -1212,6 +1297,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 0, y: 0 },
             Coord { x: 0, y: 0 },
         )
@@ -1222,14 +1309,23 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 3, y: 3 },
             Coord { x: 3, y: 3 },
         )
         .unwrap();
         let prior_sel_bounds = editor.selection.as_ref().unwrap().bounds();
         // Paste at (6, 6).
-        let (inv, _, _) =
-            apply_paste(&mut doc, &mut editor, Some(Coord { x: 6, y: 6 }), None).unwrap();
+        let (inv, _, _) = apply_paste(
+            &mut doc,
+            &mut editor,
+            Some(Coord { x: 6, y: 6 }),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(doc.cels[0].buffer.get(6, 6), Some([77, 88, 99, 255]));
         assert!(editor.selection.as_ref().unwrap().contains(6, 6));
         // Undo: pixels and selection both restored.
@@ -1265,6 +1361,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 1, y: 1 },
             Coord { x: 2, y: 2 },
         )
@@ -1278,15 +1376,28 @@ mod tests {
             apply_scale_selection(&mut doc, &mut editor, Coord { x: 1, y: 1 }, 3, 3).unwrap();
         // After scale the region has changed.
         assert_ne!(
-            doc.cels[0].buffer.get(2, 2), pre_2_2,
+            doc.cels[0].buffer.get(2, 2),
+            pre_2_2,
             "neighbour pixel should be overwritten by scale"
         );
         // Apply inverse patch (undo).
         apply_history_patch(&mut doc, &mut editor, &inv).unwrap();
         // Byte-for-byte restoration.
-        assert_eq!(doc.cels[0].buffer.get(1, 1), pre_1_1, "source pixel (1,1) restored");
-        assert_eq!(doc.cels[0].buffer.get(2, 2), pre_2_2, "neighbour pixel (2,2) restored");
-        assert_eq!(doc.cels[0].buffer.get(5, 5), pre_5_5, "untouched pixel (5,5) unchanged");
+        assert_eq!(
+            doc.cels[0].buffer.get(1, 1),
+            pre_1_1,
+            "source pixel (1,1) restored"
+        );
+        assert_eq!(
+            doc.cels[0].buffer.get(2, 2),
+            pre_2_2,
+            "neighbour pixel (2,2) restored"
+        );
+        assert_eq!(
+            doc.cels[0].buffer.get(5, 5),
+            pre_5_5,
+            "untouched pixel (5,5) unchanged"
+        );
         // Selection restored to the original 2×2 region.
         assert_eq!(
             editor.selection.as_ref().unwrap().bounds(),
@@ -1312,6 +1423,8 @@ mod tests {
         apply_select_mask(
             &doc,
             &mut editor,
+            None,
+            None,
             None,
             vec![Coord { x: 1, y: 1 }, Coord { x: 2, y: 2 }],
         )
@@ -1355,6 +1468,8 @@ mod tests {
             &doc,
             &mut editor,
             None,
+            None,
+            None,
             Coord { x: 1, y: 1 },
             Coord { x: 2, y: 1 },
         )
@@ -1364,7 +1479,11 @@ mod tests {
         //   (2,1): rx=1, ry=0 → (1+0, 1+1) = (1,2)  [transparent, must NOT erase B]
         apply_transform_selection(&mut doc, &mut editor, TransformOp::RotateCw).unwrap();
         // (2,1) erased as source (was transparent, no visual change).
-        assert_eq!(doc.cels[0].buffer.get(2, 1), None, "transparent source cleared");
+        assert_eq!(
+            doc.cels[0].buffer.get(2, 1),
+            None,
+            "transparent source cleared"
+        );
         // A re-written at (1,1) (maps to itself).
         assert_eq!(
             doc.cels[0].buffer.get(1, 1),
@@ -1379,4 +1498,98 @@ mod tests {
         );
     }
 
+    // TC-SEL-25: A rectangular selection moved over a neighbour must NOT re-absorb it.
+    //
+    // Root-cause regression: the moved mask used to keep every translated cell
+    // (including the rectangle's transparent ones), so after dragging the selection
+    // onto another element the next move lifted that element too ("picked up on the
+    // fly"). The moved mask must hug only the translated content.
+    #[test]
+    fn move_selection_does_not_reabsorb_neighbour() {
+        let mut doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        // RED content at (1,1); BLUE neighbour at (4,1), outside the selection.
+        paint(&mut doc, 1, 1, 255, 0, 0);
+        paint(&mut doc, 4, 1, 0, 0, 255);
+        // Rectangular selection (1,1)-(3,1): one opaque cell + two transparent ones.
+        apply_select_region(
+            &doc,
+            &mut editor,
+            None,
+            None,
+            None,
+            Coord { x: 1, y: 1 },
+            Coord { x: 3, y: 1 },
+        )
+        .unwrap();
+        // First move (+2,0): RED (1,1)→(3,1); the transparent (2,1) lands on BLUE at
+        // (4,1) but must not erase it, and must not stay in the mask.
+        apply_move_selection(&mut doc, &mut editor, 2, 0).unwrap();
+        assert_eq!(
+            doc.cels[0].buffer.get(3, 1),
+            Some([255, 0, 0, 255]),
+            "RED moved to (3,1)"
+        );
+        assert_eq!(
+            doc.cels[0].buffer.get(4, 1),
+            Some([0, 0, 255, 255]),
+            "BLUE preserved after first move"
+        );
+        // The moved mask hugs the content (RED only), not the old rectangle.
+        let sel = editor.selection.as_ref().unwrap();
+        assert_eq!(
+            sel.pixels.iter().copied().collect::<Vec<_>>(),
+            vec![(3, 1)],
+            "moved selection contains only the translated content, not the transparent cells over BLUE"
+        );
+        // Second move (+2,0): only RED (3,1)→(5,1) travels. BLUE at (4,1) must stay
+        // put — it was never part of the selection and is not absorbed on the fly.
+        apply_move_selection(&mut doc, &mut editor, 2, 0).unwrap();
+        assert_eq!(
+            doc.cels[0].buffer.get(5, 1),
+            Some([255, 0, 0, 255]),
+            "RED moved to (5,1)"
+        );
+        assert_eq!(
+            doc.cels[0].buffer.get(4, 1),
+            Some([0, 0, 255, 255]),
+            "BLUE still at (4,1): not carried by the second move"
+        );
+        assert_eq!(
+            doc.cels[0].buffer.get(6, 1),
+            None,
+            "BLUE was not dragged to (6,1)"
+        );
+    }
+
+    // An all-transparent selection has no content to carry, so the moved mask is
+    // empty (the selection stays Some, but with zero pixels). The FE nudge and
+    // move-gesture paths mirror this — empty content → empty mask — so the two
+    // sides agree instead of the FE keeping the full rectangle and re-absorbing a
+    // neighbour on the optimistic layer.
+    #[test]
+    fn move_selection_all_transparent_yields_empty_selection() {
+        let mut doc = make_rgba_doc(8, 8);
+        let mut editor = EditorState::default();
+        // Select a rectangle over empty canvas — no painted pixels inside it.
+        apply_select_region(
+            &doc,
+            &mut editor,
+            None,
+            None,
+            None,
+            Coord { x: 1, y: 1 },
+            Coord { x: 3, y: 1 },
+        )
+        .unwrap();
+        apply_move_selection(&mut doc, &mut editor, 2, 0).unwrap();
+        let sel = editor
+            .selection
+            .as_ref()
+            .expect("selection remains present after the move");
+        assert!(
+            sel.pixels.is_empty(),
+            "all-transparent move hugs (empty) content: no cells in the moved mask"
+        );
+    }
 }

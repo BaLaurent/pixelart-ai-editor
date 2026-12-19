@@ -79,8 +79,8 @@ describe('mirrorPixelsX', () => {
   });
 
   it('respects layer', () => {
-    const cmd = mirrorPixelsX([{ at: { x: 0, y: 0 }, color: '#fff' }], W, 2);
-    if (cmd.type === 'set_pixels') expect(cmd.layer).toBe(2);
+    const cmd = mirrorPixelsX([{ at: { x: 0, y: 0 }, color: '#fff' }], W, 'L2');
+    if (cmd.type === 'set_pixels') expect(cmd.layer_id).toBe('L2');
   });
 });
 
@@ -124,8 +124,8 @@ describe('rotatePixels90CW', () => {
   });
 
   it('respects layer', () => {
-    const cmd = rotatePixels90CW([{ at: { x: 0, y: 0 }, color: '#fff' }], W, H, 3);
-    if (cmd.type === 'set_pixels') expect(cmd.layer).toBe(3);
+    const cmd = rotatePixels90CW([{ at: { x: 0, y: 0 }, color: '#fff' }], W, H, 'L3');
+    if (cmd.type === 'set_pixels') expect(cmd.layer_id).toBe('L3');
   });
 
   it('four 90° rotations return to origin', () => {

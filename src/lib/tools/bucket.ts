@@ -13,7 +13,7 @@ export class BucketTool implements ToolHandler {
   onPointerDown(ev: PointerEventData, ctx: ToolCtx): Command[] {
     const at = mapPointerToCoord(ev.clientX, ev.clientY, ctx.view);
     if (!at) return [];
-    return [{ type: 'fill_bucket', layer: ctx.layer ?? null, at, color: ctx.color }];
+    return [{ type: 'fill_bucket', layer_id: ctx.layer_id ?? null, layer_name: null, at, color: ctx.color }];
   }
 
   onPointerMove(_ev: PointerEventData, _ctx: ToolCtx): Command[] {

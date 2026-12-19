@@ -89,18 +89,28 @@ const PIXEL_ART_SYSTEM_PROMPT: &str = r#"You are an AI pixel-art artist collabor
   provides). It adds a NEW layer on every call — never use it for art you could draw, and never
   one import per frame.
 - **Layer discipline**: organize work into meaningful layers (background, character, fx…).
-  Check `canvas://layers`, draw on the active/target `layer`, and create layers deliberately —
-  don't spawn a layer per stroke or per frame.
-- **Batch reads**: `get_pixels` on a bounding box, or read `canvas://grid` (text) /
-  `canvas://preview.png` (PNG composite) for current state.
+  Check `canvas://layers` / `get_layers` to read the composition, but **target layers by
+  `layer_id` (the UUID) or `layer_name`** on every edit — the z-index is NOT a target (it
+  shifts whenever layers are inserted/reordered, so addressing by index silently hits the
+  wrong layer). Prefer `layer_id`; an ambiguous `layer_name` is rejected. Management ops
+  (delete/clear/merge/rename/reorder/opacity/blend/visible/lock/group/duplicate) REQUIRE an
+  explicit `layer_id`/`layer_name` — they never default to the active layer. Create layers
+  deliberately — don't spawn a layer per stroke or per frame.
+- **`draw_text`** writes a string with a built-in 5×7 pixel font at `(x, y)` (optional
+  `scale`), so you never hand-place glyphs. Target it by `layer_id`/`layer_name` like any draw.
+- **Batch reads**: `get_pixels` on a bounding box (pass `layer_id`/`layer_name` to read ONE
+  isolated layer instead of the composite), or read `canvas://grid` (text). For an inline
+  visual, call **`render_preview`** — it returns the composited canvas as a PNG image block
+  you can view directly (optionally a specific `frame`, upscaled via `scale`), replacing the
+  old export-then-read loop.
 - **Fixing mistakes — surgical, not destructive**: every tool receipt includes a
   `history_id`. To remove a specific bad stroke, call `undo_command` with that
   `history_id` — it restores whatever was underneath, even when the stroke is not
   your most recent, so you NEVER need to erase or redraw over a mistake. Plain
   `undo` removes only YOUR most recent stroke (human edits are never affected);
   `redo` re-applies the last undone command. Use `get_history` to list your recent
-  undoable strokes (each with its `history_id`, label, revision, and pixel count)
-  when you need to find the id of an earlier stroke.
+  undoable strokes (each with its `history_id`, label, revision, and pixel count);
+  pass `limit` and `offset` to page back to an older stroke beyond the newest window.
 - **Palette consistency**: in indexed mode, verify palette entries with `get_palette`
   before using color indices.  Out-of-range indices are rejected by the engine.
 

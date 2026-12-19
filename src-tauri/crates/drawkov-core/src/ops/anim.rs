@@ -521,7 +521,8 @@ mod tests {
     #[test]
     fn add_frame_tag() {
         let mut doc = make_doc_2f_2l();
-        let (_, _, n) = apply_add_frame_tag(&mut doc, "run".into(), 0, 1, TagDirection::Forward).unwrap();
+        let (_, _, n) =
+            apply_add_frame_tag(&mut doc, "run".into(), 0, 1, TagDirection::Forward).unwrap();
         assert_eq!(doc.tags.len(), 1);
         assert_eq!(doc.tags[0].name, "run");
         assert_eq!(doc.tags[0].from_frame, 0);

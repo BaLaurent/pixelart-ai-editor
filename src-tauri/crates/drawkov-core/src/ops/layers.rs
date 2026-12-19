@@ -176,14 +176,16 @@ pub fn apply_import_layer(
 /// Rejected if it would remove the last layer.
 pub fn apply_delete_layer(
     doc: &mut Document,
-    layer: usize,
+    layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
 ) -> Result<(Patch, Patch, u64), CoreError> {
     if doc.layers.len() == 1 {
         return Err(CoreError::InvalidParams(
             "cannot delete the only layer".into(),
         ));
     }
-    validate::validate_layer_exists(layer, doc)?;
+    let layer = validate::resolve_layer_ref(layer, layer_id, layer_name, false, doc)?;
 
     let inv = snap_inv(doc);
 
@@ -204,10 +206,12 @@ pub fn apply_delete_layer(
 
 pub fn apply_rename_layer(
     doc: &mut Document,
-    layer: usize,
+    layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
     name: String,
 ) -> Result<(Patch, Patch, u64), CoreError> {
-    validate::validate_layer_exists(layer, doc)?;
+    let layer = validate::resolve_layer_ref(layer, layer_id, layer_name, false, doc)?;
     let inv = snap_layers_inv(doc);
     doc.layers[layer].name = name;
     let dir = snap_layers_dir(doc);
@@ -221,10 +225,12 @@ pub fn apply_rename_layer(
 /// Implemented as: move the layer to the Vec position `z_order.clamp(0, len-1)`.
 pub fn apply_reorder_layer(
     doc: &mut Document,
-    layer: usize,
+    layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
     z_order: i32,
 ) -> Result<(Patch, Patch, u64), CoreError> {
-    validate::validate_layer_exists(layer, doc)?;
+    let layer = validate::resolve_layer_ref(layer, layer_id, layer_name, false, doc)?;
     let inv = snap_layers_inv(doc);
 
     let target_pos = (z_order.max(0) as usize).min(doc.layers.len() - 1);
@@ -242,9 +248,11 @@ pub fn apply_reorder_layer(
 
 pub fn apply_set_active_layer(
     doc: &mut Document,
-    layer: usize,
+    layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
 ) -> Result<(Patch, Patch, u64), CoreError> {
-    validate::validate_layer_exists(layer, doc)?;
+    let layer = validate::resolve_layer_ref(layer, layer_id, layer_name, false, doc)?;
     let old = doc.active_layer;
     doc.active_layer = layer;
     let inv = Patch::meta(MetaPatch::active_layer(old));
@@ -256,10 +264,12 @@ pub fn apply_set_active_layer(
 
 pub fn apply_set_layer_opacity(
     doc: &mut Document,
-    layer: usize,
+    layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
     opacity: f32,
 ) -> Result<(Patch, Patch, u64), CoreError> {
-    validate::validate_layer_exists(layer, doc)?;
+    let layer = validate::resolve_layer_ref(layer, layer_id, layer_name, false, doc)?;
     if !(0.0..=1.0).contains(&opacity) {
         return Err(CoreError::InvalidParams(format!(
             "opacity {opacity} out of range [0.0, 1.0]"
@@ -275,10 +285,12 @@ pub fn apply_set_layer_opacity(
 
 pub fn apply_set_blend_mode(
     doc: &mut Document,
-    layer: usize,
+    layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
     blend_mode: BlendMode,
 ) -> Result<(Patch, Patch, u64), CoreError> {
-    validate::validate_layer_exists(layer, doc)?;
+    let layer = validate::resolve_layer_ref(layer, layer_id, layer_name, false, doc)?;
     let inv = snap_layers_inv(doc);
     doc.layers[layer].blend_mode = blend_mode;
     let dir = snap_layers_dir(doc);
@@ -293,9 +305,11 @@ pub fn apply_set_blend_mode(
 /// the target using alpha-over (RGBA) or overwrite-on-non-transparent (indexed).
 pub fn apply_merge_layer(
     doc: &mut Document,
-    layer: usize,
+    layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
 ) -> Result<(Patch, Patch, u64), CoreError> {
-    validate::validate_layer_exists(layer, doc)?;
+    let layer = validate::resolve_layer_ref(layer, layer_id, layer_name, false, doc)?;
 
     // Find the layer directly below (highest z_order < source.z_order).
     let src_z = doc.layers[layer].z_order;
@@ -386,10 +400,12 @@ fn alpha_over(dst: [u8; 4], src: [u8; 4]) -> [u8; 4] {
 
 pub fn apply_set_layer_visible(
     doc: &mut Document,
-    layer: usize,
+    layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
     visible: bool,
 ) -> Result<(Patch, Patch, u64), CoreError> {
-    validate::validate_layer_exists(layer, doc)?;
+    let layer = validate::resolve_layer_ref(layer, layer_id, layer_name, false, doc)?;
     let inv = snap_layers_inv(doc);
     doc.layers[layer].visible = visible;
     let dir = snap_layers_dir(doc);
@@ -400,10 +416,12 @@ pub fn apply_set_layer_visible(
 
 pub fn apply_set_layer_locked(
     doc: &mut Document,
-    layer: usize,
+    layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
     locked: bool,
 ) -> Result<(Patch, Patch, u64), CoreError> {
-    validate::validate_layer_exists(layer, doc)?;
+    let layer = validate::resolve_layer_ref(layer, layer_id, layer_name, false, doc)?;
     let inv = snap_layers_inv(doc);
     doc.layers[layer].locked = locked;
     let dir = snap_layers_dir(doc);
@@ -415,9 +433,11 @@ pub fn apply_set_layer_locked(
 /// Deep-copy a layer (all its cels) and insert it directly above the source.
 pub fn apply_duplicate_layer(
     doc: &mut Document,
-    layer: usize,
+    layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
 ) -> Result<(Patch, Patch, u64), CoreError> {
-    validate::validate_layer_exists(layer, doc)?;
+    let layer = validate::resolve_layer_ref(layer, layer_id, layer_name, false, doc)?;
     let inv = snap_inv(doc);
 
     let src_layer_id = doc.layers[layer].id;
@@ -464,10 +484,12 @@ pub fn apply_duplicate_layer(
 /// layer).  `None` removes the layer from any group.
 pub fn apply_set_layer_group(
     doc: &mut Document,
-    layer: usize,
+    layer: Option<usize>,
+    layer_id: Option<&str>,
+    layer_name: Option<&str>,
     group_id: Option<String>,
 ) -> Result<(Patch, Patch, u64), CoreError> {
-    validate::validate_layer_exists(layer, doc)?;
+    let layer = validate::resolve_layer_ref(layer, layer_id, layer_name, false, doc)?;
 
     // Parse and validate the group UUID if provided.
     let parsed_group: Option<Uuid> = if let Some(gid_str) = &group_id {
@@ -588,7 +610,8 @@ mod tests {
     fn delete_layer_removes_cels() {
         let mut doc = make_two_layer_doc();
         let cels_before = doc.cels.len();
-        apply_delete_layer(&mut doc, 0).unwrap();
+        let id = doc.layers[0].id.to_string();
+        apply_delete_layer(&mut doc, None, Some(&id), None).unwrap();
         assert_eq!(doc.layers.len(), 1);
         assert_eq!(doc.cels.len(), cels_before - 1);
     }
@@ -597,9 +620,11 @@ mod tests {
     #[test]
     fn delete_only_layer_rejected() {
         let mut doc = make_two_layer_doc();
-        apply_delete_layer(&mut doc, 0).unwrap();
+        let id0 = doc.layers[0].id.to_string();
+        apply_delete_layer(&mut doc, None, Some(&id0), None).unwrap();
+        let id_last = doc.layers[0].id.to_string();
         assert!(matches!(
-            apply_delete_layer(&mut doc, 0),
+            apply_delete_layer(&mut doc, None, Some(&id_last), None),
             Err(CoreError::InvalidParams(_))
         ));
     }
@@ -608,7 +633,8 @@ mod tests {
     #[test]
     fn rename_layer() {
         let mut doc = make_two_layer_doc();
-        apply_rename_layer(&mut doc, 1, "Renamed".into()).unwrap();
+        let id = doc.layers[1].id.to_string();
+        apply_rename_layer(&mut doc, None, Some(&id), None, "Renamed".into()).unwrap();
         assert_eq!(doc.layers[1].name, "Renamed");
     }
 
@@ -616,7 +642,8 @@ mod tests {
     #[test]
     fn set_active_layer() {
         let mut doc = make_two_layer_doc();
-        apply_set_active_layer(&mut doc, 1).unwrap();
+        let id = doc.layers[1].id.to_string();
+        apply_set_active_layer(&mut doc, None, Some(&id), None).unwrap();
         assert_eq!(doc.active_layer, 1);
     }
 
@@ -624,8 +651,9 @@ mod tests {
     #[test]
     fn set_opacity_out_of_range() {
         let mut doc = make_two_layer_doc();
+        let id = doc.layers[0].id.to_string();
         assert!(matches!(
-            apply_set_layer_opacity(&mut doc, 0, 1.5),
+            apply_set_layer_opacity(&mut doc, None, Some(&id), None, 1.5),
             Err(CoreError::InvalidParams(_))
         ));
     }
@@ -634,7 +662,8 @@ mod tests {
     #[test]
     fn set_layer_opacity_ok() {
         let mut doc = make_two_layer_doc();
-        apply_set_layer_opacity(&mut doc, 0, 0.5).unwrap();
+        let id = doc.layers[0].id.to_string();
+        apply_set_layer_opacity(&mut doc, None, Some(&id), None, 0.5).unwrap();
         assert!((doc.layers[0].opacity - 0.5).abs() < 1e-6);
     }
 
@@ -658,7 +687,8 @@ mod tests {
             .set(3, 3, [0, 0, 255, 255]);
 
         // MergeLayer(1) = merge layer 1 (top) DOWN into layer 0 (bottom).
-        let (inv, _dir, _) = apply_merge_layer(&mut doc, 1).unwrap();
+        let id = doc.layers[1].id.to_string();
+        let (inv, _dir, _) = apply_merge_layer(&mut doc, None, Some(&id), None).unwrap();
         assert_eq!(doc.layers.len(), 1, "source layer removed");
         // The composited pixel at (3,3) is red-over-blue (fully opaque src → pure red).
         assert_eq!(doc.cels[0].buffer.get(3, 3), Some([255, 0, 0, 255]));
@@ -675,8 +705,9 @@ mod tests {
     #[test]
     fn merge_bottom_layer_rejected() {
         let mut doc = make_two_layer_doc();
+        let id = doc.layers[0].id.to_string();
         assert!(matches!(
-            apply_merge_layer(&mut doc, 0),
+            apply_merge_layer(&mut doc, None, Some(&id), None),
             Err(CoreError::InvalidParams(_))
         ));
     }
@@ -685,9 +716,10 @@ mod tests {
     #[test]
     fn visible_locked_roundtrip() {
         let mut doc = make_two_layer_doc();
-        apply_set_layer_visible(&mut doc, 0, false).unwrap();
+        let id = doc.layers[0].id.to_string();
+        apply_set_layer_visible(&mut doc, None, Some(&id), None, false).unwrap();
         assert!(!doc.layers[0].visible);
-        apply_set_layer_locked(&mut doc, 0, true).unwrap();
+        apply_set_layer_locked(&mut doc, None, Some(&id), None, true).unwrap();
         assert!(doc.layers[0].locked);
     }
 
@@ -697,7 +729,8 @@ mod tests {
         let mut doc = make_two_layer_doc();
         // Write a pixel to layer 0.
         doc.cels[0].buffer.set(1, 1, [1, 2, 3, 255]);
-        apply_duplicate_layer(&mut doc, 0).unwrap();
+        let id = doc.layers[0].id.to_string();
+        apply_duplicate_layer(&mut doc, None, Some(&id), None).unwrap();
         assert_eq!(doc.layers.len(), 3);
         // New layer is at index 1, active.
         assert_eq!(doc.active_layer, 1);
@@ -729,7 +762,8 @@ mod tests {
     fn set_layer_group_ok() {
         let mut doc = make_two_layer_doc();
         let gid = doc.layers[0].id.to_string();
-        apply_set_layer_group(&mut doc, 1, Some(gid.clone())).unwrap();
+        let target = doc.layers[1].id.to_string();
+        apply_set_layer_group(&mut doc, None, Some(&target), None, Some(gid.clone())).unwrap();
         assert_eq!(doc.layers[1].group_id, Some(doc.layers[0].id));
     }
 
@@ -739,7 +773,7 @@ mod tests {
         let mut doc = make_two_layer_doc();
         let gid = doc.layers[0].id.to_string();
         assert!(matches!(
-            apply_set_layer_group(&mut doc, 0, Some(gid)),
+            apply_set_layer_group(&mut doc, None, Some(&gid), None, Some(gid.clone())),
             Err(CoreError::InvalidParams(_))
         ));
     }
@@ -765,7 +799,8 @@ mod tests {
         apply_history_patch(&mut doc, &mut editor, &inv).unwrap();
 
         // SetLayerOpacity
-        let (inv2, _, _) = apply_set_layer_opacity(&mut doc, 0, 0.25).unwrap();
+        let id = doc.layers[0].id.to_string();
+        let (inv2, _, _) = apply_set_layer_opacity(&mut doc, None, Some(&id), None, 0.25).unwrap();
         apply_history_patch(&mut doc, &mut editor, &inv2).unwrap();
         assert!((doc.layers[0].opacity - 1.0).abs() < 1e-6);
     }
@@ -775,7 +810,8 @@ mod tests {
     fn reorder_layer() {
         let mut doc = make_two_layer_doc();
         let name_l1 = doc.layers[1].name.clone();
-        apply_reorder_layer(&mut doc, 1, 0).unwrap();
+        let id = doc.layers[1].id.to_string();
+        apply_reorder_layer(&mut doc, None, Some(&id), None, 0).unwrap();
         // Layer that was at index 1 is now at index 0.
         assert_eq!(doc.layers[0].name, name_l1);
     }
@@ -792,7 +828,9 @@ mod tests {
     #[test]
     fn rename_layer_affected_count() {
         let mut doc = make_two_layer_doc();
-        let (_, _, n) = apply_rename_layer(&mut doc, 0, "Renamed".into()).unwrap();
+        let id = doc.layers[0].id.to_string();
+        let (_, _, n) =
+            apply_rename_layer(&mut doc, None, Some(&id), None, "Renamed".into()).unwrap();
         assert_eq!(n, 1, "rename_layer must report 1 structural unit affected");
     }
 
@@ -800,8 +838,12 @@ mod tests {
     #[test]
     fn set_layer_visible_affected_count() {
         let mut doc = make_two_layer_doc();
-        let (_, _, n) = apply_set_layer_visible(&mut doc, 0, false).unwrap();
-        assert_eq!(n, 1, "set_layer_visible must report 1 structural unit affected");
+        let id = doc.layers[0].id.to_string();
+        let (_, _, n) = apply_set_layer_visible(&mut doc, None, Some(&id), None, false).unwrap();
+        assert_eq!(
+            n, 1,
+            "set_layer_visible must report 1 structural unit affected"
+        );
     }
 
     // TC-LAYER-20: ImportLayer adds a filled top layer; undo restores prior state.

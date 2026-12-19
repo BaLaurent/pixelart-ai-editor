@@ -492,6 +492,7 @@ pub const EXPECTED_TOOLS: &[&str] = &[
     "export_gif",
     "export_spritesheet",
     "select_region",
+    "get_selection",
     "select_mask",
     "move_selection",
     "copy",

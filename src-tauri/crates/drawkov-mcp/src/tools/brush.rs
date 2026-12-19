@@ -256,7 +256,10 @@ mod tests {
             .iter()
             .map(|p| (p.x, p.y))
             .collect();
-        assert!(on.is_disjoint(&off), "inverted mask paints the complementary cells");
+        assert!(
+            on.is_disjoint(&off),
+            "inverted mask paints the complementary cells"
+        );
     }
 
     #[test]

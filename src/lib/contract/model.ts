@@ -116,6 +116,16 @@ export interface PaletteInfo {
   colors: [number, number, number, number][];
 }
 
+/**
+ * Full active-selection pixel mask, returned by the `get_selection` IPC query.
+ * `null` over the wire when nothing is selected. Used to reconcile the FE
+ * selection overlay to the authoritative backend selection.
+ */
+export interface SelectionMask {
+  layer: number;
+  pixels: Coord[];
+}
+
 /** Returned by every write command on success. */
 export interface Receipt {
   revision: number;
@@ -128,7 +138,10 @@ export interface Receipt {
 //
 // Every variant has a `type` field matching the snake_case CMD_* constant
 // value so that `JSON.stringify(cmd)` produces the exact wire payload.
-// `layer` is an optional layer index (null = active layer).
+// Layer targeting: `layer_id` (a layer UUID) takes precedence over `layer_name`;
+// when both are absent, draw/selection commands fall back to the active layer.
+// `layer` is a legacy z-index tombstone — deserialize/compat only, NEVER
+// authored by the frontend (target via layer_id/layer_name instead).
 // ---------------------------------------------------------------------------
 
 // --- draw / edit ---
@@ -144,6 +157,8 @@ export interface CmdNewDocument {
 export interface CmdDrawPixel {
   type: 'draw_pixel';
   layer?: number | null;
+  layer_id?: string | null;
+  layer_name?: string | null;
   at: Coord;
   color: Color;
 }
@@ -151,23 +166,31 @@ export interface CmdDrawPixel {
 export interface CmdSetPixels {
   type: 'set_pixels';
   layer?: number | null;
+  layer_id?: string | null;
+  layer_name?: string | null;
   pixels: Array<{ at: Coord; color: Color }>;
 }
 
 export interface CmdErase {
   type: 'erase';
   layer?: number | null;
+  layer_id?: string | null;
+  layer_name?: string | null;
   at: Coord;
 }
 
 export interface CmdClearLayer {
   type: 'clear_layer';
-  layer: number;
+  layer?: number | null; // legacy z-index tombstone — deserialize/compat only, NEVER author; target via layer_id/layer_name
+  layer_id?: string | null;
+  layer_name?: string | null;
 }
 
 export interface CmdDrawLine {
   type: 'draw_line';
   layer?: number | null;
+  layer_id?: string | null;
+  layer_name?: string | null;
   from: Coord;
   to: Coord;
   color: Color;
@@ -176,6 +199,8 @@ export interface CmdDrawLine {
 export interface CmdDrawRect {
   type: 'draw_rect';
   layer?: number | null;
+  layer_id?: string | null;
+  layer_name?: string | null;
   from: Coord;
   to: Coord;
   color: Color;
@@ -185,6 +210,8 @@ export interface CmdDrawRect {
 export interface CmdDrawEllipse {
   type: 'draw_ellipse';
   layer?: number | null;
+  layer_id?: string | null;
+  layer_name?: string | null;
   center: Coord;
   rx: number;
   ry: number;
@@ -195,6 +222,8 @@ export interface CmdDrawEllipse {
 export interface CmdDrawCurve {
   type: 'draw_curve';
   layer?: number | null;
+  layer_id?: string | null;
+  layer_name?: string | null;
   points: Coord[];
   color: Color;
 }
@@ -202,6 +231,8 @@ export interface CmdDrawCurve {
 export interface CmdFillBucket {
   type: 'fill_bucket';
   layer?: number | null;
+  layer_id?: string | null;
+  layer_name?: string | null;
   at: Coord;
   color: Color;
 }
@@ -209,6 +240,8 @@ export interface CmdFillBucket {
 export interface CmdSelectRegion {
   type: 'select_region';
   layer?: number | null;
+  layer_id?: string | null;
+  layer_name?: string | null;
   from: Coord;
   to: Coord;
 }
@@ -229,6 +262,8 @@ export interface CmdPaste {
   type: 'paste';
   at?: Coord | null;
   layer?: number | null;
+  layer_id?: string | null;
+  layer_name?: string | null;
 }
 
 export interface CmdDeleteSelection {
@@ -238,6 +273,8 @@ export interface CmdDeleteSelection {
 export interface CmdSelectMask {
   type: 'select_mask';
   layer?: number | null;
+  layer_id?: string | null;
+  layer_name?: string | null;
   pixels: Coord[];
 }
 
@@ -279,63 +316,85 @@ export interface CmdNewLayer {
 
 export interface CmdDeleteLayer {
   type: 'delete_layer';
-  layer: number;
+  layer?: number | null; // legacy z-index tombstone — deserialize/compat only, NEVER author; target via layer_id/layer_name
+  layer_id?: string | null;
+  layer_name?: string | null;
 }
 
 export interface CmdRenameLayer {
   type: 'rename_layer';
-  layer: number;
+  layer?: number | null; // legacy z-index tombstone — deserialize/compat only, NEVER author; target via layer_id/layer_name
+  layer_id?: string | null;
+  layer_name?: string | null;
   name: string;
 }
 
 export interface CmdReorderLayer {
   type: 'reorder_layer';
-  layer: number;
+  layer?: number | null; // legacy z-index tombstone — deserialize/compat only, NEVER author; target via layer_id/layer_name
+  layer_id?: string | null;
+  layer_name?: string | null;
   z_order: number;
 }
 
 export interface CmdSetActiveLayer {
   type: 'set_active_layer';
-  layer: number;
+  layer?: number | null; // legacy z-index tombstone — deserialize/compat only, NEVER author; target via layer_id/layer_name
+  layer_id?: string | null;
+  layer_name?: string | null;
 }
 
 export interface CmdSetLayerOpacity {
   type: 'set_layer_opacity';
-  layer: number;
+  layer?: number | null; // legacy z-index tombstone — deserialize/compat only, NEVER author; target via layer_id/layer_name
+  layer_id?: string | null;
+  layer_name?: string | null;
   opacity: number;
 }
 
 export interface CmdSetBlendMode {
   type: 'set_blend_mode';
-  layer: number;
+  layer?: number | null; // legacy z-index tombstone — deserialize/compat only, NEVER author; target via layer_id/layer_name
+  layer_id?: string | null;
+  layer_name?: string | null;
   blend_mode: BlendMode;
 }
 
 export interface CmdMergeLayer {
   type: 'merge_layer';
-  layer: number;
+  layer?: number | null; // legacy z-index tombstone — deserialize/compat only, NEVER author; target via layer_id/layer_name
+  layer_id?: string | null;
+  layer_name?: string | null;
 }
 
 export interface CmdSetLayerVisible {
   type: 'set_layer_visible';
-  layer: number;
+  layer?: number | null; // legacy z-index tombstone — deserialize/compat only, NEVER author; target via layer_id/layer_name
+  layer_id?: string | null;
+  layer_name?: string | null;
   visible: boolean;
 }
 
 export interface CmdSetLayerLocked {
   type: 'set_layer_locked';
-  layer: number;
+  layer?: number | null; // legacy z-index tombstone — deserialize/compat only, NEVER author; target via layer_id/layer_name
+  layer_id?: string | null;
+  layer_name?: string | null;
   locked: boolean;
 }
 
 export interface CmdDuplicateLayer {
   type: 'duplicate_layer';
-  layer: number;
+  layer?: number | null; // legacy z-index tombstone — deserialize/compat only, NEVER author; target via layer_id/layer_name
+  layer_id?: string | null;
+  layer_name?: string | null;
 }
 
 export interface CmdSetLayerGroup {
   type: 'set_layer_group';
-  layer: number;
+  layer?: number | null; // legacy z-index tombstone — deserialize/compat only, NEVER author; target via layer_id/layer_name
+  layer_id?: string | null;
+  layer_name?: string | null;
   /** Target group (folder) layer UUID; `null` removes the layer from any group. */
   group_id: string | null;
 }

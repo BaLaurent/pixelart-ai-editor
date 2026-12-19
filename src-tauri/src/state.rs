@@ -20,7 +20,8 @@ use parking_lot::{Mutex, RwLock};
 use drawkov_core::{start_engine_blank, CoreSink, Engine, UpdateNotification};
 use drawkov_model::{
     Actor, Color, ColorMode, Command, CommandSink, CoreError, DocInfo, DocRead, Document,
-    FrameInfo, HistoryRead, HistorySummary, LayerInfo, PaletteInfo, Receipt, Revision, Settings,
+    FrameInfo, HistoryRead, HistorySummary, LayerInfo, PaletteInfo, Receipt, Revision,
+    SelectionInfo, SelectionMask, SelectionRead, Settings,
 };
 use drawkov_persistence::Db;
 use drawkov_security::{generate_token, is_valid_token, ConsentStore, RateLimiter, Token};
@@ -104,6 +105,24 @@ impl DocRead for AppDocRead {
             .get_pixels_at(frame, x, y, w, h)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn get_layer_pixels_at(
+        &self,
+        layer_id: Option<&str>,
+        layer_name: Option<&str>,
+        frame: Option<usize>,
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+    ) -> Result<Vec<Color>, CoreError> {
+        self.0
+            .load()
+            .engine
+            .snapshot()
+            .get_layer_pixels_at(layer_id, layer_name, frame, x, y, w, h)
+    }
+
     /// Owned snapshot of the live document via the engine snapshot.
     ///
     /// `Engine::snapshot()` returns a `DocSnapshot` backed by an owned clone,
@@ -120,8 +139,25 @@ impl DocRead for AppDocRead {
 pub struct AppHistoryRead(pub Arc<ArcSwap<EngineHandles>>);
 
 impl HistoryRead for AppHistoryRead {
-    fn history(&self, actor: Option<Actor>, limit: usize) -> Vec<HistorySummary> {
-        self.0.load().sink.history(actor, limit)
+    fn history(&self, actor: Option<Actor>, offset: usize, limit: usize) -> Vec<HistorySummary> {
+        self.0.load().sink.history(actor, offset, limit)
+    }
+}
+
+// ─── AppSelectionRead ─────────────────────────────────────────────────────────
+
+/// A stable `Arc<dyn SelectionRead>` that forwards through the current engine's
+/// sink, so the MCP `get_selection` tool and selection-aware mutator feedback
+/// keep working across engine swaps.
+pub struct AppSelectionRead(pub Arc<ArcSwap<EngineHandles>>);
+
+impl SelectionRead for AppSelectionRead {
+    fn selection(&self) -> Option<SelectionInfo> {
+        self.0.load().sink.selection()
+    }
+
+    fn selection_mask(&self) -> Option<SelectionMask> {
+        self.0.load().sink.selection_mask()
     }
 }
 
@@ -150,6 +186,10 @@ pub struct AppState {
 
     /// Stable read handle over the undo history shared with MCP (`get_history`).
     pub app_history: Arc<AppHistoryRead>,
+
+    /// Stable read handle over the active selection shared with MCP
+    /// (`get_selection` + selection-aware mutator feedback).
+    pub app_selection: Arc<AppSelectionRead>,
 
     /// SQLite persistence (settings, recent, macros, audit).
     pub db: Arc<Db>,
@@ -199,6 +239,7 @@ pub fn init_app_state(
     let app_sink = Arc::new(AppCommandSink(Arc::clone(&handles)));
     let app_doc = Arc::new(AppDocRead(Arc::clone(&handles)));
     let app_history = Arc::new(AppHistoryRead(Arc::clone(&handles)));
+    let app_selection = Arc::new(AppSelectionRead(Arc::clone(&handles)));
     let token = load_or_create_token(&db);
 
     let state = AppState {
@@ -206,6 +247,7 @@ pub fn init_app_state(
         app_sink,
         app_doc,
         app_history,
+        app_selection,
         db,
         settings: Arc::new(RwLock::new(settings)),
         consent: Arc::new(ConsentStore::new()),

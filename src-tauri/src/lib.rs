@@ -22,15 +22,17 @@ use crate::ipc::{
     dispatch::submit_command,
     doc_lifecycle::{
         close_document, export_image, export_palette, import_image_layer, import_palette,
-        import_png, new_document,
-        open_document, recent_list, save_document, save_document_as,
+        import_png, new_document, open_document, recent_list, save_document, save_document_as,
     },
     governance::{
         ack_privacy_notice, audit_query, consent_deny, consent_escalate, consent_grant,
         consent_revoke, settings_get, settings_set,
     },
     macros::{delete_macro, list_macros, play_macro, record_macro, save_macro},
-    reads::{get_canvas_info, get_cel_pixels, get_cel_pixels_rect, get_frames, get_layers, get_palette, get_pixels},
+    reads::{
+        get_canvas_info, get_cel_pixels, get_cel_pixels_rect, get_frames, get_layers, get_palette,
+        get_pixels, get_selection,
+    },
 };
 use crate::lifecycle::{has_recovery_slot, spawn_autosave};
 use crate::mcp_server::{
@@ -103,6 +105,7 @@ pub fn run() {
             get_layers,
             get_frames,
             get_palette,
+            get_selection,
             // ── Document lifecycle ─────────────────────────────────────────
             new_document,
             open_document,
